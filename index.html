@@ -60,6 +60,15 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .sheet{position:fixed;z-index:30;left:0;right:0;bottom:0;max-height:72vh;display:flex;flex-direction:column;background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
   border-top:1px solid var(--line);border-radius:20px 20px 0 0;padding:6px 16px calc(var(--safe-b) + 14px);transform:translateY(105%);transition:transform .25s ease;max-width:640px;margin:0 auto}
 .sheet.open{transform:none}
+#p-detail{max-height:94vh;z-index:35}
+.hero{position:relative;width:min(100%,320px);aspect-ratio:1/1;margin:0 auto;border-radius:18px;overflow:hidden;background:#020309}
+.hero canvas{width:100%;height:100%;display:block}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.fact{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.fact small{display:block;color:var(--tx2);font-size:11.5px;margin-bottom:2px}
+.fact b{font-size:13.5px;font-weight:600;line-height:1.3;display:block}
+.dh{font-size:15px;color:var(--acc);margin:18px 0 4px}
+.dp{margin:0;line-height:1.55;font-size:14.5px;color:#d9deea}
 #p-install{z-index:70}
 .sheet .grab{width:40px;height:4px;border-radius:2px;background:rgba(255,255,255,.25);margin:4px auto 8px}
 .sheet header{display:flex;align-items:center;gap:8px;margin-bottom:8px}
@@ -147,6 +156,9 @@ input[type=range]{width:100%;accent-color:var(--acc)}
   <div class="row"><button class="btn pri" id="tNow">Volver a ahora</button><button class="btn" id="tPlay">▶ Acelerar el tiempo</button></div>
 </div></section>
 <section class="sheet" id="p-settings"><div class="grab"></div><header><h2>Ajustes</h2><button class="x" data-close>×</button></header><div class="body">
+  <div class="sec">Modo de uso</div>
+  <div class="row" style="margin-top:4px"><button class="btn" id="setSensor">🔭 Apuntar al cielo</button><button class="btn" id="setManual">✋ Explorar con el dedo</button></div>
+  <div class="row"><button class="btn" id="setHome">🏠 Volver a la pantalla de inicio</button></div>
   <div class="sec">Qué mostrar</div>
   <label class="tog">Líneas de constelaciones<input type="checkbox" data-l="lines"></label>
   <label class="tog">Nombres de constelaciones<input type="checkbox" data-l="cnames"></label>
@@ -174,6 +186,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
   <p class="sub" style="margin-top:16px">Datos de estrellas: catálogo Hipparcos (hasta magnitud 6) vía d3-celestial. Posiciones de planetas con elementos orbitales de JPL.</p>
 </div></section>
 
+<section class="sheet" id="p-detail"><div class="grab"></div><header><h2 id="detailTitle"></h2><button class="x" data-close>×</button></header><div class="body" id="detailBody"></div></section>
 <section class="sheet" id="p-install"><div class="grab"></div><header><h2>Instalar Astra</h2><button class="x" data-close>×</button></header><div class="body" id="installBody"></div></section>
 
 <div id="toast"></div>
@@ -956,9 +969,25 @@ function tap(x, y){
 }
 
 /* ================= paneles ================= */
-function openSheet(id){ document.querySelectorAll('.sheet').forEach(s => s.classList.toggle('open', s.id === id));
+/* botón «atrás» del celular: cierra paneles y vuelve a la pantalla de inicio en vez de salir */
+let navDepth = 0, skipPop = 0;
+const sheetOpen = () => !!document.querySelector('.sheet.open');
+function pushNav(){ navDepth++; history.pushState({astra:'ui', d:navDepth}, ''); }
+function openDetail(){ pushNav(); document.querySelectorAll('.sheet').forEach(s => s.classList.toggle('open', s.id === 'p-detail')); $('#detailBody').scrollTop = 0; }
+addEventListener('popstate', () => {
+  if (skipPop) { skipPop--; return; }
+  if (navDepth > 0) {
+    navDepth--;
+    if ($('#p-detail').classList.contains('open') && navDepth > 0) { document.querySelectorAll('.sheet').forEach(s => s.classList.toggle('open', s.id === 'p-info')); return; }
+    closeSheets(true); if (S.quiz) endQuiz(); S.sel = null; return;
+  }
+  if ($('#start').style.display === 'none') showStart();
+});
+function showStart(){ closeSheets(true); S.follow = null; $('#start').style.display = 'flex'; }
+function openSheet(id, push = true){ if (push && !sheetOpen()) pushNav(); document.querySelectorAll('.sheet').forEach(s => s.classList.toggle('open', s.id === id));
   document.querySelectorAll('#tools button').forEach(b => b.classList.toggle('on', 'p-'+b.dataset.p === id)); }
-function closeSheets(){ document.querySelectorAll('.sheet').forEach(s => s.classList.remove('open')); document.querySelectorAll('#tools button').forEach(b => b.classList.remove('on')); }
+function closeSheets(fromPop){ document.querySelectorAll('.sheet').forEach(s => s.classList.remove('open')); document.querySelectorAll('#tools button').forEach(b => b.classList.remove('on'));
+  if (!fromPop && navDepth > 0) { skipPop++; history.go(-navDepth); navDepth = 0; } }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => { closeSheets(); if (S.quiz) endQuiz(); S.sel = null; });
 document.querySelectorAll('#tools button').forEach(b => b.onclick = () => {
   const id = 'p-' + b.dataset.p;
@@ -1018,10 +1047,11 @@ function showInfo(o){
     else html += `<dt>Distancia</dt><dd>${fmt(b.dist,2)} UA (${fmt(b.dist*149.6,0)} millones de km)${b.dist ? ` · su luz tarda ${fmt(b.dist*8.317,1)} min` : ''}</dd>`;
     html += `</dl>`;
     if (o.k !== 'sol' && o.k !== 'lun') html += `<p class="sub">Los planetas no titilan como las estrellas y se mueven poco a poco sobre la eclíptica (línea punteada).</p>`;
-    html += `<div class="row"><button class="btn pri" data-zoom>🔭 Ver de cerca</button><button class="btn" data-guide>🎯 Guíame</button></div>`;
+    html += `<div class="row"><button class="btn pri" data-more>📖 Ver más: dibujo y ficha científica</button></div><div class="row" style="margin-top:8px"><button class="btn" data-zoom>🔭 Ver de cerca</button><button class="btn" data-guide>🎯 Guíame</button></div>`;
   }
   $('#infoTitle').textContent = title; $('#infoBody').innerHTML = html; openSheet('p-info');
   const gb = $('#infoBody [data-guide]'); if (gb) gb.onclick = () => { setTarget(info.name, info.vec); closeSheets(); };
+  const mb = $('#infoBody [data-more]'); if (mb) mb.onclick = () => showDetail(o.k);
   const zb = $('#infoBody [data-zoom]'); if (zb) zb.onclick = () => { zoomTo(o); closeSheets(); };
   const cb = $('#infoBody [data-calib]'); if (cb) cb.onclick = () => calibrateWith(info.vec());
   $('#infoBody').querySelectorAll('[data-con]').forEach(b => b.onclick = () => showInfo({type:'con', id:b.dataset.con}));
@@ -1152,6 +1182,264 @@ $('#camTog').onchange = async e => {
 $('#btnNight').onclick = () => { S.night = !S.night; store.set('night', S.night); document.body.classList.toggle('night', S.night); $('#btnNight').classList.toggle('on', S.night); };
 $('#btnMode').onclick = () => setMode(S.mode === 'sensor' ? 'manual' : 'sensor');
 
+/* ================= ficha completa: dibujo realista + datos científicos ================= */
+const DETAIL = {
+  sol: { tipo: 'Estrella enana amarilla (tipo G2V) · el centro del sistema solar',
+    facts: [['Diámetro','1 392 700 km (109 Tierras)'],['Masa','333 000 Tierras (99,86 % del sistema solar)'],['Gravedad','274 m/s² (28 veces la terrestre)'],['Superficie','≈ 5 500 °C'],['Núcleo','≈ 15 millones °C'],['Edad','≈ 4 600 millones de años'],['Rotación','25 días en el ecuador, ≈ 35 en los polos'],['Composición','73 % hidrógeno, 25 % helio (en masa)'],['Su luz tarda','8 min 20 s en llegar a la Tierra'],['Distancia media','149,6 millones km (1 UA)']],
+    secs: [
+      ['Cómo produce su energía','En el núcleo, a unos 15 millones de grados, la fusión nuclear une núcleos de hidrógeno para formar helio. Cada segundo transforma unos 600 millones de toneladas de hidrógeno, y alrededor de 4 millones de toneladas desaparecen convertidas en energía, según E = mc². Esa energía tarda de miles a más de cien mil años en abrirse paso hasta la superficie, y luego solo 8 minutos en llegar hasta nosotros.'],
+      ['Su superficie','Lo que vemos es la fotosfera: un mar de gránulos, celdas de gas caliente que suben y bajan, cada una del tamaño de un país. Las manchas solares son zonas algo más frías (unos 3 500–4 000 °C) donde campos magnéticos intensos frenan el calor; su número sube y baja en un ciclo de unos 11 años. Por encima está la corona, que supera el millón de grados y solo se ve a simple vista durante un eclipse total.'],
+      ['Su futuro','Está a mitad de su vida. Dentro de unos 5 000 millones de años agotará el hidrógeno del núcleo, se hinchará hasta convertirse en una gigante roja y finalmente quedará como una enana blanca, del tamaño de la Tierra.'],
+      ['⚠️ Para observarlo','Nunca lo mires directamente, y mucho menos con binoculares o telescopio sin un filtro solar certificado: puede causar daño permanente en la vista en segundos.']]},
+  lun: { tipo: 'Satélite natural de la Tierra',
+    facts: [['Diámetro','3 475 km (0,27 Tierras)'],['Masa','1/81 de la Tierra'],['Gravedad','1,62 m/s² (la sexta parte)'],['Distancia media','384 400 km'],['Vuelta a la Tierra','27,3 días'],['Ciclo de fases','29,5 días'],['Temperatura','−173 °C a 127 °C'],['Edad','≈ 4 500 millones de años'],['Se aleja','3,8 cm por año'],['Atmósfera','Prácticamente ninguna']],
+    secs: [
+      ['Su origen','La explicación más aceptada es un choque gigante: poco después de formarse la Tierra, un cuerpo del tamaño de Marte (llamado Tea) la impactó, y los restos que quedaron en órbita se juntaron para formar la Luna. Las rocas traídas por las misiones Apolo se parecen mucho a las del manto terrestre, lo que apoya esa idea.'],
+      ['Mares y cráteres','Las manchas oscuras, los «mares», no tienen agua: son llanuras de basalto, lava que rellenó enormes cuencas de impacto hace entre 3 000 y 4 000 millones de años. Las zonas claras son tierras altas más antiguas, cubiertas de cráteres. Tycho, en el sur, es un cráter joven (unos 100 millones de años) cuyos rayos brillantes se ven con binoculares en luna llena.'],
+      ['Siempre la misma cara','Tarda lo mismo en girar sobre sí misma que en dar la vuelta a la Tierra (rotación sincrónica), por eso siempre nos muestra el mismo lado. Gracias a un leve bamboleo llamado libración, a lo largo del tiempo llegamos a ver cerca del 59 % de su superficie.'],
+      ['Su influencia','Provoca las mareas de los océanos y estabiliza la inclinación del eje de la Tierra, lo que mantiene el clima más estable. Doce personas la pisaron entre 1969 y 1972 con las misiones Apolo, y en sus cráteres polares, siempre en sombra, hay hielo de agua.'],
+      ['🔭 Para observarla','La mejor vista no es en luna llena, sino cerca de los cuartos: en la línea entre la luz y la sombra (el terminador) las sombras largas resaltan montañas y cráteres, incluso con binoculares.']]},
+  mer: { tipo: 'Planeta rocoso · el más cercano al Sol',
+    facts: [['Diámetro','4 879 km (0,38 Tierras)'],['Masa','0,055 Tierras'],['Gravedad','3,7 m/s² (38 %)'],['Distancia al Sol','57,9 millones km (0,39 UA)'],['Año','88 días'],['Rotación','58,6 días'],['Día solar','176 días terrestres'],['Temperatura','−180 °C a 430 °C'],['Densidad','5,43 g/cm³'],['Lunas','0']],
+    secs: [
+      ['Cómo es','Es el planeta más pequeño, apenas algo mayor que la Luna. Su superficie está llena de cráteres, llanuras de lava antigua y largos acantilados llamados rupes, que se formaron cuando el planeta se encogió al enfriarse. Su núcleo de hierro es enorme, cerca del 85 % de su radio, y por eso es tan denso.'],
+      ['Calor y hielo','Casi no tiene atmósfera, solo una exosfera muy tenue, así que no guarda el calor: de día supera los 400 °C y de noche baja a −180 °C. Aun así, en el fondo de cráteres polares donde nunca llega el Sol se ha detectado hielo de agua.'],
+      ['Su órbita','Gira 3 veces sobre su eje por cada 2 vueltas al Sol. Su órbita es la más alargada de los planetas, y el lento giro de esa órbita fue una de las primeras confirmaciones de la relatividad general de Einstein.'],
+      ['🔭 Para observarlo','Nunca se aleja más de unos 28° del Sol, así que solo se ve bajo en el horizonte poco después del atardecer o antes del amanecer, algunas semanas al año. Con zoom en esta app verás su fase.']]},
+  ven: { tipo: 'Planeta rocoso · el más caliente',
+    facts: [['Diámetro','12 104 km (0,95 Tierras)'],['Masa','0,815 Tierras'],['Gravedad','8,87 m/s²'],['Distancia al Sol','108,2 millones km (0,72 UA)'],['Año','224,7 días'],['Rotación','243 días, al revés'],['Temperatura','464 °C, de día y de noche'],['Presión','92 veces la terrestre'],['Atmósfera','96,5 % dióxido de carbono'],['Lunas','0']],
+    secs: [
+      ['La gemela infernal','Tiene casi el mismo tamaño y masa que la Tierra, pero su superficie está escondida bajo nubes permanentes de ácido sulfúrico. Las sondas con radar, como Magellan, revelaron volcanes enormes, llanuras de lava y pocos cráteres: su superficie es geológicamente joven.'],
+      ['Efecto invernadero extremo','Su atmósfera es tan densa (como estar a 900 m bajo el mar) y tan rica en dióxido de carbono que atrapa el calor sin control: 464 °C, más que Mercurio aunque está al doble de distancia del Sol. Las nubes altas dan la vuelta al planeta en unos 4 días, mucho más rápido que el propio planeta.'],
+      ['Gira al revés','Rota en sentido contrario a casi todos los planetas, y tan lento que su día (243 días) dura más que su año (225). Desde su superficie, el Sol saldría por el oeste.'],
+      ['🔭 Para observarlo','Es el «lucero»: lo más brillante del cielo después del Sol y la Luna. En 1610 Galileo vio sus fases con un telescopio, una prueba clave de que los planetas giran alrededor del Sol. Con un telescopio pequeño verás su fase igual que en el zoom de esta app.']]},
+  mar: { tipo: 'Planeta rocoso · el planeta rojo',
+    facts: [['Diámetro','6 779 km (0,53 Tierras)'],['Masa','0,107 Tierras'],['Gravedad','3,71 m/s² (38 %)'],['Distancia al Sol','227,9 millones km (1,52 UA)'],['Año','687 días'],['Día','24 h 37 min'],['Temperatura','−140 °C a 20 °C (media −63 °C)'],['Atmósfera','95 % CO₂, presión del 0,6 % de la terrestre'],['Inclinación del eje','25,2°'],['Lunas','2: Fobos y Deimos']],
+    secs: [
+      ['Paisajes extremos','Su color viene del óxido de hierro (herrumbre) del polvo que lo cubre. Tiene el volcán más alto conocido, Olympus Mons, de unos 22 km de altura (casi tres veces el Everest), y el cañón Valles Marineris, de unos 4 000 km de largo. Sus casquetes polares son de hielo de agua, cubiertos en invierno por hielo de dióxido de carbono.'],
+      ['Agua y vida','Antiguos lechos de ríos, deltas y minerales que solo se forman con agua muestran que hace más de 3 000 millones de años tuvo agua líquida. Hoy guarda hielo bajo la superficie. Los rovers Curiosity y Perseverance recorren cráteres que fueron lagos buscando rastros de vida microbiana antigua.'],
+      ['Clima','Su atmósfera es muy delgada y fría. Tiene estaciones parecidas a las nuestras, porque su eje está inclinado casi como el de la Tierra, pero duran el doble. A veces se forman tormentas de polvo que cubren todo el planeta durante semanas.'],
+      ['Sus lunas','Fobos (unos 22 km) y Deimos (unos 12 km) son pequeñas e irregulares, quizá asteroides capturados o restos de un impacto. Fobos se acerca lentamente a Marte y dentro de decenas de millones de años se romperá o chocará con él.'],
+      ['🔭 Para observarlo','Cada 26 meses aproximadamente queda en oposición: está más cerca de la Tierra, brilla mucho más y se ve toda la noche.']]},
+  jup: { tipo: 'Gigante gaseoso · el planeta más grande',
+    facts: [['Diámetro','142 984 km (11,2 Tierras)'],['Masa','317,8 Tierras'],['Gravedad','24,8 m/s² (en las nubes)'],['Distancia al Sol','778,5 millones km (5,2 UA)'],['Año','11,86 años'],['Día','9 h 56 min, el más corto'],['Temperatura','≈ −110 °C en las nubes'],['Composición','≈ 90 % hidrógeno, 10 % helio'],['Lunas','115 conocidas (abril de 2026)'],['Anillos','Tenues, de polvo']],
+    secs: [
+      ['Un gigante sin suelo','En su volumen cabrían más de 1 300 Tierras, y tiene más del doble de masa que todos los demás planetas juntos. No tiene superficie sólida: es hidrógeno y helio que, a gran profundidad y presión, se vuelven un líquido metálico capaz de generar el campo magnético más intenso de los planetas.'],
+      ['Bandas y tormentas','Las bandas claras (zonas) y oscuras (cinturones) son nubes de amoníaco que suben y bajan, arrastradas por vientos de más de 500 km/h. La Gran Mancha Roja es un anticiclón que se observa desde hace casi dos siglos; hoy es algo más grande que la Tierra, aunque se ha ido encogiendo. Gira tan rápido que está achatado: es 7 % más ancho en el ecuador.'],
+      ['Sus cuatro grandes lunas','Galileo las descubrió en 1610. Ío es el cuerpo con más volcanes activos del sistema solar; Europa esconde un océano bajo su corteza de hielo y es una de las mejores candidatas a albergar vida; Ganímedes es la luna más grande del sistema solar, mayor que Mercurio; y Calisto está cubierta de cráteres. Las misiones JUICE y Europa Clipper van hacia ellas.'],
+      ['🔭 Para observarlo','Brilla fuerte y sin titilar. Con binoculares bien apoyados verás sus 4 lunas grandes como puntitos en fila, y su posición cambia de una noche a otra: compáralas con las que muestra esta app con zoom.']]},
+  sat: { tipo: 'Gigante gaseoso · el señor de los anillos',
+    facts: [['Diámetro','120 536 km (9,4 Tierras)'],['Masa','95,2 Tierras'],['Gravedad','10,4 m/s²'],['Distancia al Sol','1 432 millones km (9,5 UA)'],['Año','29,4 años'],['Día','10 h 33 min'],['Temperatura','≈ −140 °C en las nubes'],['Densidad','0,69 g/cm³ (menor que el agua)'],['Inclinación del eje','26,7°'],['Lunas','292 conocidas (abril de 2026)']],
+    secs: [
+      ['Cómo es','Como Júpiter, es casi todo hidrógeno y helio, pero es tan poco denso que, en teoría, flotaría en agua. Gira rápido y está achatado cerca de un 10 %. En su polo norte hay una corriente de viento con forma de hexágono; cada lado mide más que el diámetro de la Tierra.'],
+      ['Los anillos','Están hechos casi solo de trozos de hielo de agua, desde granos de polvo hasta bloques del tamaño de una casa. Los anillos principales miden unos 270 000 km de un extremo a otro, pero en general solo unos 10 metros de grosor. Los separan huecos como la División de Cassini, abierta por la gravedad de la luna Mimas. Cada unos 15 años los vemos de canto y casi desaparecen; la última vez fue en 2025.'],
+      ['Lunas sorprendentes','Titán, la segunda luna más grande del sistema solar, tiene una atmósfera densa de nitrógeno y lagos de metano líquido; la sonda Huygens aterrizó en ella en 2005. Encélado lanza chorros de agua al espacio desde un océano escondido bajo su hielo.'],
+      ['🔭 Para observarlo','Se ve como una estrella amarillenta que no titila. Con un telescopio pequeño, a partir de unos 25 aumentos, ya se distinguen los anillos.']]},
+  ura: { tipo: 'Gigante de hielo · el planeta acostado',
+    facts: [['Diámetro','51 118 km (4 Tierras)'],['Masa','14,5 Tierras'],['Gravedad','8,7 m/s²'],['Distancia al Sol','2 867 millones km (19,2 UA)'],['Año','84 años'],['Día','17 h 14 min, al revés'],['Inclinación del eje','97,8°'],['Temperatura','hasta −224 °C'],['Lunas','29 conocidas'],['Anillos','13, oscuros y finos']],
+    secs: [
+      ['Cómo es','Es un gigante de hielo: bajo una atmósfera de hidrógeno, helio y metano tiene un manto espeso de agua, amoníaco y metano muy calientes y comprimidos. El metano absorbe la luz roja y por eso se ve verde azulado.'],
+      ['Rueda de costado','Su eje está inclinado casi 98°, así que gira prácticamente acostado sobre su órbita. Cada polo pasa unos 42 años con luz continua y otros 42 en oscuridad. Lo más probable es que un gran choque en su juventud lo haya volteado. Tiene la atmósfera más fría de todos los planetas.'],
+      ['Historia','Fue el primer planeta descubierto con telescopio: William Herschel lo encontró en 1781. Solo una nave lo ha visitado, la Voyager 2, en 1986. Sus lunas llevan nombres de personajes de Shakespeare y de Alexander Pope, como Titania, Oberón y Miranda.'],
+      ['🔭 Para observarlo','Está en el límite de lo visible a simple vista, solo con cielo muy oscuro. Con binoculares parece una estrellita verdosa; usa esta app para saber cuál es.']]},
+  nep: { tipo: 'Gigante de hielo · el planeta más lejano',
+    facts: [['Diámetro','49 528 km (3,9 Tierras)'],['Masa','17,1 Tierras'],['Gravedad','11,2 m/s²'],['Distancia al Sol','4 515 millones km (30,1 UA)'],['Año','164,8 años'],['Día','16 h 6 min'],['Temperatura','≈ −214 °C'],['Vientos','hasta ≈ 2 100 km/h'],['Inclinación del eje','28,3°'],['Lunas','16 conocidas']],
+    secs: [
+      ['Cómo es','Es parecido a Urano en tamaño y composición, pero de un azul más intenso. Recibe unas 900 veces menos luz del Sol que la Tierra y, sin embargo, emite más calor del que recibe: tiene una fuente de calor interna.'],
+      ['El clima más violento','Tiene los vientos más rápidos del sistema solar, de hasta unos 2 100 km/h. La Voyager 2, la única nave que lo ha visitado (1989), fotografió la Gran Mancha Oscura, una tormenta enorme que años después desapareció.'],
+      ['Descubierto con matemáticas','Urbain Le Verrier calculó dónde debía estar a partir de las desviaciones en la órbita de Urano, y Johann Galle lo encontró en 1846 a menos de 1° del lugar predicho. Desde su descubrimiento solo ha completado una vuelta al Sol, en 2011.'],
+      ['Tritón','Su luna mayor gira en sentido contrario al planeta, señal de que probablemente es un objeto del cinturón de Kuiper que fue capturado. Tiene géiseres de nitrógeno.'],
+      ['🔭 Para observarlo','No se ve a simple vista: necesitas binoculares o un telescopio, y aun así parece una estrellita azulada.']]}
+};
+
+/* --- ruido para texturas --- */
+const PERM = new Uint8Array(512);
+{ let seed = 12345; const p = Array.from({length:256}, (_, i) => i);
+  for (let i = 255; i > 0; i--) { seed = (seed*16807) % 2147483647; const j = seed % (i+1); const t = p[i]; p[i] = p[j]; p[j] = t; }
+  for (let i = 0; i < 512; i++) PERM[i] = p[i & 255]; }
+function vnoise(x, y, z){
+  const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z); x -= X; y -= Y; z -= Z;
+  const u = x*x*(3-2*x), v = y*y*(3-2*y), w = z*z*(3-2*z);
+  const h = (i, j, k) => PERM[(PERM[(PERM[(X+i) & 255] + Y + j) & 255] + Z + k) & 255] / 255;
+  const l = (a, b, t) => a + (b - a)*t;
+  return l(l(l(h(0,0,0), h(1,0,0), u), l(h(0,1,0), h(1,1,0), u), v), l(l(h(0,0,1), h(1,0,1), u), l(h(0,1,1), h(1,1,1), u), v), w);
+}
+function fbm(x, y, z, o = 5){ let s = 0, a = 0.5, f = 1, n = 0; for (let i = 0; i < o; i++) { s += a*vnoise(x*f+i*17.3, y*f, z*f); n += a; a *= 0.5; f *= 2.03; } return s/n; }
+const sstep = (a, b, x) => { const t = clamp((x - a)/(b - a), 0, 1); return t*t*(3 - 2*t); };
+const mix3 = (a, b, t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+function makeCraters(n, seed, rmin, rmax){
+  const out = []; let s = seed; const rnd = () => (s = (s*16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < n; i++) { const z = rnd()*2 - 1, t = rnd()*2*Math.PI, q = Math.sqrt(1 - z*z), r = rmin*Math.pow(rmax/rmin, Math.pow(rnd(), 2.2));
+    out.push([q*Math.cos(t), z, q*Math.sin(t), r*D2R, Math.cos(r*D2R*1.15)]); }
+  return out;
+}
+const MARIA_V = MARIA.map(([la, lo, r]) => [[Math.cos(la*D2R)*Math.sin(lo*D2R), Math.sin(la*D2R), Math.cos(la*D2R)*Math.cos(lo*D2R)], r]);
+const CRATERS_MER = makeCraters(260, 99, 1.2, 11), CRATERS_LUN = makeCraters(240, 4242, 0.8, 5.5);
+function craterShade(P, list, Lt){
+  let f = 1;
+  for (const c of list) {
+    const d0 = P[0]*c[0] + P[1]*c[1] + P[2]*c[2]; if (d0 < c[4]) continue;
+    const d = Math.acos(Math.min(1, d0))/c[3];
+    if (d < 1) { const o = [P[0]-c[0], P[1]-c[1], P[2]-c[2]], ol = Math.hypot(o[0],o[1],o[2]) || 1;
+      const side = (o[0]*Lt[0] + o[1]*Lt[1] + o[2]*Lt[2])/ol; f *= 0.9 - 0.32*sstep(0.25, 1, d)*Math.max(0, side) + 0.12*sstep(0.25, 1, d)*Math.max(0, -side); }
+    else if (d < 1.15) f *= 1 + 0.05*(1 - Math.abs(d - 1.07)/0.08);
+  }
+  return f;
+}
+const JUP_BANDS = [[-90,[.55,.5,.47]],[-40,[.66,.6,.54]],[-33,[.88,.83,.74]],[-27,[.70,.56,.44]],[-20,[.93,.87,.77]],[-7,[.66,.46,.33]],[7,[.93,.87,.75]],[18,[.62,.43,.31]],[24,[.90,.85,.75]],[31,[.72,.58,.46]],[38,[.86,.82,.74]],[90,[.64,.59,.55]]];
+const SAT_BANDS = [[-90,[.62,.60,.55]],[-60,[.80,.72,.55]],[-35,[.90,.82,.62]],[-18,[.82,.70,.50]],[-6,[.95,.88,.68]],[8,[.85,.74,.53]],[20,[.92,.84,.64]],[40,[.83,.74,.56]],[62,[.74,.70,.60]],[76,[.55,.60,.60]],[90,[.50,.55,.56]]];
+function bandColor(table, lat){
+  for (let i = 1; i < table.length; i++) if (lat <= table[i][0]) {
+    const a = table[i-1], b = table[i], w = Math.min(2.2, (b[0]-a[0])/2);
+    return lat > b[0] - w ? mix3(a[1], (table[i+1] || b)[1], 0.5*sstep(b[0]-w, b[0]+w, lat)) : a[1]; }
+  return table[table.length-1][1];
+}
+// cada textura recibe P (punto en la esfera, marco del planeta), latitud y longitud en grados
+const TEX = {
+  sol: () => [1, 0.94, 0.78],
+  lun: (P, la, lo, Lt) => {
+    let c = 0.62 + 0.12*(fbm(P[0]*3, P[1]*3, P[2]*3, 4) - 0.5) + 0.06*(fbm(P[0]*14, P[1]*14, P[2]*14, 3) - 0.5);
+    let mare = 0;
+    const ed = 4*(fbm(P[0]*6, P[1]*6, P[2]*6, 3) - 0.5);
+    for (const [v, r] of MARIA_V) { const d = Math.acos(clamp(P[0]*v[0] + P[1]*v[1] + P[2]*v[2], -1, 1))*R2D;
+      mare = Math.max(mare, 1 - sstep(r*0.8, r*1.15, d + 1.3*ed)); }
+    c = c*(1 - 0.42*mare);
+    // rayos de Tycho
+    const ty = [Math.cos(-43*D2R)*Math.sin(-11*D2R), Math.sin(-43*D2R), Math.cos(-43*D2R)*Math.cos(-11*D2R)];
+    const dt = Math.acos(clamp(P[0]*ty[0] + P[1]*ty[1] + P[2]*ty[2], -1, 1))*R2D;
+    if (dt < 45) { const az = Math.atan2(P[0]-ty[0], P[1]-ty[1]); c += 0.18*Math.pow(vnoise(az*9 + 50, 3, 1), 6)*(1 - dt/45) + (dt < 2.5 ? 0.2 : 0); }
+    c *= craterShade(P, CRATERS_LUN, Lt);
+    return [c*1.02, c, c*0.97];
+  },
+  mer: (P, la, lo, Lt) => { const n = fbm(P[0]*3, P[1]*3, P[2]*3, 5); let c = 0.5 + 0.22*(n - 0.5);
+    c *= craterShade(P, CRATERS_MER, Lt); return [c*1.05, c*0.98, c*0.9]; },
+  ven: (P) => { const n = fbm(P[0]*2 + 3, P[1]*7, P[2]*2, 5), m = fbm(P[0]*5, P[1]*12, P[2]*5, 3);
+    const t = 0.85 + 0.2*(n - 0.5) + 0.08*(m - 0.5); return [0.98*t, 0.92*t, 0.74*t]; },
+  mar: (P, la) => { const n = fbm(P[0]*2.2, P[1]*2.2, P[2]*2.2, 6), h = fbm(P[0]*9, P[1]*9, P[2]*9, 3);
+    let c = mix3([0.80, 0.46, 0.27], [0.45, 0.26, 0.18], sstep(0.52, 0.40, n));
+    c = mix3(c, [0.86, 0.6, 0.42], 0.25*sstep(0.6, 0.75, h));
+    const cap = sstep(71, 76, Math.abs(la) + (la > 0 ? 3 : 0) + 8*(h - 0.5)); return mix3(c, [0.96, 0.95, 0.94], cap); },
+  jup: (P, la, lo) => { const tl = la + 6*(fbm(P[0]*4, P[1]*4, P[2]*4, 4) - 0.5) + 2*(fbm(P[0]*14, P[1]*14, P[2]*14, 3) - 0.5);
+    let c = bandColor(JUP_BANDS, tl); const st = fbm(P[0]*3, P[1]*40, P[2]*3, 3);
+    c = c.map(x => x*(0.9 + 0.2*st));
+    const dx = wrap180(lo - 25)/11, dy = (la + 22.5)/5.5, e = dx*dx + dy*dy;
+    if (e < 1.6) { const sw = fbm(dx*2 + 9, dy*2, 3, 3); c = mix3(c, mix3([0.78, 0.40, 0.28], [0.88, 0.62, 0.48], sw), 1 - sstep(0.7, 1.4, e)); }
+    return c; },
+  sat: (P, la) => { const tl = la + 2.5*(fbm(P[0]*4, P[1]*4, P[2]*4, 3) - 0.5); let c = bandColor(SAT_BANDS, tl);
+    const st = fbm(P[0]*3, P[1]*30, P[2]*3, 3); return c.map(x => x*(0.94 + 0.12*st)); },
+  ura: (P, la) => { const st = fbm(P[0]*2, P[1]*16, P[2]*2, 3); const t = 0.95 + 0.06*(st - 0.5) + 0.03*Math.cos(la*D2R*3);
+    return [0.66*t, 0.88*t, 0.90*t]; },
+  nep: (P, la) => { const st = fbm(P[0]*3, P[1]*22, P[2]*3, 4); let c = [0.24*(0.9 + 0.2*st), 0.42*(0.9 + 0.2*st), 0.92];
+    const cl = sstep(0.62, 0.72, fbm(P[0]*4 + 5, P[1]*30, P[2]*4, 4))*(sstep(15, 22, Math.abs(la + 0)) - sstep(40, 50, Math.abs(la)));
+    return mix3(c, [0.9, 0.95, 1], cl*0.8); }
+};
+const VIEW = { // giro en pantalla (°), inclinación del polo hacia nosotros (°), rotación (°), achatamiento
+  sol:[0,7,0,1], lun:[0,0,0,1], mer:[0,10,40,1], ven:[0,8,0,1], mar:[-12,20,80,1], jup:[-4,6,0,0.935], sat:[-20,22,0,0.902], ura:[-82,15,0,0.977], nep:[-20,18,30,0.983] };
+const RENDERS = new Map();
+function renderBody(k, done){
+  if (RENDERS.has(k)) { done(RENDERS.get(k)); return; }
+  const N = 520, cv2 = document.createElement('canvas'); cv2.width = cv2.height = N;
+  const g = cv2.getContext('2d'), img = g.createImageData(N, N), D = img.data;
+  const ring = k === 'sat', Rp = ring ? N/2/2.45 : N/2*0.78, c0 = N/2;
+  const [roll, tilt, spin, ob] = VIEW[k];
+  const cr = Math.cos(roll*D2R), sr = Math.sin(roll*D2R), ct = Math.cos(tilt*D2R), st = Math.sin(tilt*D2R);
+  const L = norm([-0.62, 0.38, 0.69]); // luz desde arriba a la izquierda
+  // vista -> marco del planeta (desrotar el giro en pantalla y la inclinación)
+  const toP = (x, y, z) => { const x1 = x*cr + y*sr, y1 = -x*sr + y*cr; return [x1, y1*ct - z*st, y1*st + z*ct]; };
+  const toV = (x, y, z) => { const y1 = y*ct + z*st, z1 = -y*st + z*ct; return [x*cr - y1*sr, x*sr + y1*cr, z1]; };
+  const pole = toV(0, 1, 0); // normal del plano de los anillos (vista)
+  const Lp = toP(...L);
+  const ringOp = r => r < 1.24 || r > 2.27 ? 0 : r < 1.53 ? 0.22 : r < 1.95 ? 0.88 - 0.25*vnoise(r*60, 1, 1) : r < 2.03 ? 0.06 : (r > 2.205 && r < 2.218) ? 0.15 : 0.68 - 0.2*vnoise(r*70, 2, 2);
+  const ringCol = r => r < 1.53 ? [0.62, 0.57, 0.50] : r < 1.95 ? [0.93, 0.86, 0.70] : [0.82, 0.76, 0.64];
+  let row = 0;
+  const step = () => {
+    const end = Math.min(N, row + 26);
+    for (; row < end; row++) for (let px = 0; px < N; px++) {
+      const x = (px + 0.5 - c0)/Rp, y = (c0 - row - 0.5)/Rp, i = (row*N + px)*4;
+      // disco (con achatamiento en el marco del planeta)
+      const x1 = x*cr + y*sr, y1 = (-x*sr + y*cr)/ob, rr = x1*x1 + y1*y1;
+      let col = null, a = 0, zs = -9;
+      if (rr <= 1) {
+        const z = Math.sqrt(1 - rr); zs = z;
+        const nv = toV(x1, y1, z); // normal en la vista (esfera unidad)
+        const P0 = [x1, y1*ct - z*st, y1*st + z*ct]; // punto en el marco del planeta
+        const s = spin*D2R, P = [P0[0]*Math.cos(s) + P0[2]*Math.sin(s), P0[1], -P0[0]*Math.sin(s) + P0[2]*Math.cos(s)];
+        const la = Math.asin(clamp(P[1], -1, 1))*R2D, lo = Math.atan2(P[0], P[2])*R2D;
+        const Lt = [Lp[0]*Math.cos(s) + Lp[2]*Math.sin(s), Lp[1], -Lp[0]*Math.sin(s) + Lp[2]*Math.cos(s)];
+        col = TEX[k](P, la, lo, Lt);
+        if (k === 'sol') {
+          const mu = z, ld = 1 - 0.48*(1 - mu) - 0.14*(1 - mu)*(1 - mu);
+          const gr = 0.92 + 0.16*fbm(P[0]*40, P[1]*40, P[2]*40, 3);
+          col = [ld*gr*1.02, ld*gr*(0.66 + 0.26*mu), ld*gr*(0.28 + 0.34*mu)];
+        } else {
+          const d = nv[0]*L[0] + nv[1]*L[1] + nv[2]*L[2];
+          let lit = Math.pow(sstep(-0.12, 0.55, d), 0.9);
+          if (k === 'jup' || k === 'sat' || k === 'ura' || k === 'nep') lit *= 0.55 + 0.45*Math.sqrt(z);
+          if (ring) { // sombra de los anillos sobre el planeta
+            const nd = pole[0]*L[0] + pole[1]*L[1] + pole[2]*L[2], sp = [nv[0], nv[1]*ob, nv[2]];
+            const t = -(pole[0]*sp[0] + pole[1]*sp[1] + pole[2]*sp[2])/nd;
+            if (t > 0) { const q = [sp[0] + t*L[0], sp[1] + t*L[1], sp[2] + t*L[2]]; lit *= 1 - 0.85*ringOp(Math.hypot(...q)); }
+          }
+          col = col.map(v => v*(0.03 + 1.02*lit));
+          const rim = Math.pow(1 - z, 3)*Math.max(0, d + 0.3);
+          if (k === 'ven') col = mix3(col, [1, 0.95, 0.8], 0.5*rim);
+          if (k === 'mar') col = mix3(col, [0.95, 0.7, 0.55], 0.35*rim);
+          if (k === 'ura' || k === 'nep') col = mix3(col, k === 'ura' ? [0.8, 0.97, 1] : [0.55, 0.7, 1], 0.45*rim);
+        }
+        a = clamp((1 - Math.sqrt(rr))*Rp*1.2 + 0.3, 0, 1);
+      }
+      if (ring) { // anillos: intersección del rayo con el plano ecuatorial
+        const zr = -(pole[0]*x + pole[1]*y)/pole[2], r = Math.hypot(x, y, zr), op = ringOp(r);
+        if (op > 0 && zr > zs*ob) {
+          let lb = 0.35 + 0.65*Math.abs(pole[0]*L[0] + pole[1]*L[1] + pole[2]*L[2]);
+          const p = [x, y, zr], b = p[0]*L[0] + p[1]*L[1] + p[2]*L[2], cc = p[0]*p[0] + p[1]*p[1] + p[2]*p[2] - 1;
+          if (b < 0 && b*b - cc > 0) lb *= 0.08; // sombra del planeta sobre los anillos
+          const rc = ringCol(r).map(v => v*lb);
+          const had = a; col = col ? mix3(col, rc, op) : rc; a = had + (1 - had)*op;
+        }
+      }
+      if (!col && k === 'sol') { const r = Math.hypot(x, y); col = [1, 0.72, 0.32]; a = 0.75*Math.exp(-(r - 1)*7); }
+      if (!col && (k === 'ven' || k === 'ura' || k === 'nep')) { const r = Math.hypot(x, y/ob); const gl = Math.exp(-(r - 1)*28)*0.5; if (gl > 0.01) { col = k === 'ven' ? [1, 0.93, 0.75] : [0.6, 0.85, 1]; a = gl; } }
+      if (col) { D[i] = clamp(col[0], 0, 1)*255; D[i+1] = clamp(col[1], 0, 1)*255; D[i+2] = clamp(col[2], 0, 1)*255; D[i+3] = a*255; }
+    }
+    if (row < N) { setTimeout(step, 0); return; }
+    g.putImageData(img, 0, 0); RENDERS.set(k, cv2); done(cv2);
+  };
+  step();
+}
+function drawHero(cvs, k){
+  const N = cvs.width = cvs.height = 520, g = cvs.getContext('2d');
+  const bg = g.createRadialGradient(N/2, N/2, 0, N/2, N/2, N*0.7); bg.addColorStop(0, '#0c1536'); bg.addColorStop(1, '#020309'); g.fillStyle = bg; g.fillRect(0, 0, N, N);
+  let s = 77; const rnd = () => (s = (s*16807) % 2147483647)/2147483647;
+  for (let i = 0; i < 140; i++) { g.fillStyle = `rgba(255,255,255,${0.2 + 0.6*rnd()})`; g.beginPath(); g.arc(rnd()*N, rnd()*N, 0.4 + rnd()*1.1, 0, 6.283); g.fill(); }
+  g.fillStyle = 'rgba(200,210,240,.7)'; g.font = '600 20px system-ui'; g.textAlign = 'center'; g.fillText('Dibujando…', N/2, N/2);
+  setTimeout(() => renderBody(k, img => { g.fillStyle = bg; g.fillRect(N/2-80, N/2-20, 160, 40);
+    g.drawImage(img, 0, 0); }), 30);
+}
+function showDetail(k){
+  const d = DETAIL[k], b = F.bodies.find(x => x.k === k); if (!d || !b) return;
+  const sec = b.rho*2*R2D*3600, v = b.v, al = altOf(v);
+  const live = [
+    ['Ahora en', CONS.get(constellationAt(v))?.es || '—'],
+    ['Posición', al >= 0 ? `${Math.round(azOf(v))}° ${dirName(azOf(v))}, ${Math.round(al)}° de altura` : 'bajo el horizonte'],
+    ['Distancia hoy', k === 'lun' ? `${fmt(Math.round(b.distKm/100)*100)} km` : `${fmt(b.dist*149.6, 0)} millones km`],
+    ['Tamaño aparente', sec >= 120 ? `${fmt(sec/60, 1)}′` : `${fmt(sec, 1)}″`]];
+  if (k !== 'sol') live.push(['Iluminado', `${Math.round(b.illum*100)} %${k === 'lun' ? ' · ' + moonPhase(b) : ''}`]);
+  const cards = a => a.map(([l, x]) => `<div class="fact"><small>${l}</small><b>${x}</b></div>`).join('');
+  $('#detailTitle').textContent = b.n;
+  $('#detailBody').innerHTML = `<div class="hero"><canvas id="heroCv"></canvas></div>
+    <p class="sub" style="text-align:center;margin-top:6px">${d.tipo}</p>
+    <p class="sub" style="text-align:center;font-size:11.5px;margin-top:-6px">Ilustración generada por la app; la iluminación es artística, no la fase de hoy.</p>
+    <div class="sec">Ahora mismo, desde donde estás</div><div class="facts">${cards(live)}</div>
+    <div class="sec">Datos</div><div class="facts">${cards(d.facts)}</div>
+    ${d.secs.map(([t, p]) => `<h3 class="dh">${t}</h3><p class="dp">${p}</p>`).join('')}
+    <div class="row" style="margin-top:14px"><button class="btn pri" id="dZoom">🔭 Verlo en el cielo</button><button class="btn" id="dBack">← Volver</button></div>`;
+  openDetail();
+  drawHero($('#heroCv'), k);
+  $('#dZoom').onclick = () => { zoomTo({type:'body', k}); closeSheets(); };
+  $('#dBack').onclick = () => history.back();
+}
+
 /* instalar como app (PWA) */
 let installEvt = null;
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -1200,7 +1488,13 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 
 /* inicio */
 document.body.classList.toggle('night', S.night); $('#btnNight').classList.toggle('on', S.night);
-function start(mode){ $('#start').style.display = 'none'; setMode(mode); askGPS(); store.set('started', true); }
+function start(mode){ $('#start').style.display = 'none';
+  if (!(history.state && history.state.astra === 'sky')) history.pushState({astra:'sky'}, '');
+  setMode(mode); if (!start.gps) { start.gps = true; askGPS(); } store.set('started', true); }
+history.replaceState(null, '');
+$('#setSensor').onclick = () => { closeSheets(); setMode('sensor'); };
+$('#setManual').onclick = () => { closeSheets(); setMode('manual'); };
+$('#setHome').onclick = () => { closeSheets(); showStart(); };
 $('#goSensor').onclick = () => start('sensor');
 $('#goManual').onclick = () => start('manual');
 updateStatus();
