@@ -38,6 +38,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .pill{pointer-events:auto;display:flex;align-items:center;gap:6px;padding:8px 12px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-size:13px;font-weight:600}
 .pill.on{border-color:var(--acc);color:var(--acc)}
 #zoom{position:fixed;z-index:10;right:10px;top:42%;display:flex;flex-direction:column;gap:8px}
+#zlbl{font-size:11px;text-align:center;color:var(--tx2);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:3px 2px;line-height:1.25}
 #zoom button{width:42px;height:42px;border-radius:50%;background:var(--panel);border:1px solid var(--line);font-size:22px;line-height:1}
 
 /* readout + toolbar */
@@ -114,7 +115,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
   <button class="pill" id="btnNight" title="Modo nocturno (luz roja)">🌙</button>
   <button class="pill" id="btnMode">Manual</button>
 </div>
-<div id="zoom"><button id="zin" aria-label="Acercar">+</button><button id="zout" aria-label="Alejar">−</button></div>
+<div id="zoom"><button id="zin" aria-label="Acercar">+</button><button id="zout" aria-label="Alejar">−</button><div id="zlbl"></div></div>
 
 <div id="bottom">
   <div id="readout">
@@ -270,11 +271,36 @@ const BODY_INFO = {
   nep:'Invisible a simple vista; se necesitan binoculares o telescopio.'
 };
 
+/* ================= cuerpos: tamaños y polos ================= */
+const FOV_MIN = 0.02, FOV_MAX = 150;
+const BODY_KM = {sol:696000, lun:1737.4, mer:2440, ven:6052, mar:3396, jup:71492, sat:60268, ura:25559, nep:24764};
+const BODY_POLE = {sol:[286.13,63.87], lun:[270,66.54], mer:[281.01,61.41], ven:[272.76,67.16], mar:[317.68,52.89], jup:[268.06,64.50], sat:[40.59,83.54], ura:[257.31,-15.18], nep:[299.36,43.46]};
+const OBL = {jup:0.935, sat:0.902};
+// mares lunares aproximados: [latitud, longitud, radio en grados]
+const MARIA = [[33,-16,17],[28,17,10],[8.5,31,11],[17,59,7],[-8,51,9],[-21,-17,8],[18,-55,20],[40,-45,10],[56,0,7],[-15,35,5],[-24,-39,5],[13,4,4],[-10,-23,6],[7,-31,6],[-2,-12,3]];
+const JMOONS = ['Ío','Europa','Ganímedes','Calisto'];
+function jupiterMoons(jd){ // Meeus cap. 44, baja precisión. X hacia el oeste, Y hacia el norte, en radios de Júpiter
+  const sd = x => Math.sin(x*D2R), cd = x => Math.cos(x*D2R), d = jd - 2451545.0;
+  const V = 172.74 + 0.00111588*d, M = 357.529 + 0.9856003*d;
+  const N = 20.020 + 0.0830853*d + 0.329*sd(V), J = 66.115 + 0.9025179*d - 0.329*sd(V);
+  const A = 1.915*sd(M) + 0.020*sd(2*M), B = 5.555*sd(N) + 0.168*sd(2*N), K = J + A - B;
+  const R = 1.00014 - 0.01671*cd(M) - 0.00014*cd(2*M), r = 5.20872 - 0.25208*cd(N) - 0.00611*cd(2*N);
+  const Dl = Math.sqrt(r*r + R*R - 2*r*R*cd(K)), psi = Math.asin(R/Dl*sd(K))*R2D, t = d - Dl/173;
+  let u1 = 163.8069 + 203.4058646*t + psi - B, u2 = 358.4140 + 101.2916335*t + psi - B, u3 = 5.7176 + 50.2345180*t + psi - B, u4 = 224.8092 + 21.4879800*t + psi - B;
+  const G = 331.18 + 50.310482*t, H = 87.45 + 21.569231*t;
+  const c1 = 0.473*sd(2*(u1-u2)), c2 = 1.065*sd(2*(u2-u3)), c3 = 0.165*sd(G), c4 = 0.843*sd(H);
+  const r1 = 5.9057 - 0.0244*cd(2*(u1-u2)), r2 = 9.3966 - 0.0882*cd(2*(u2-u3)), r3 = 14.9883 - 0.0216*cd(G), r4 = 26.3627 - 0.1939*cd(H);
+  u1 += c1; u2 += c2; u3 += c3; u4 += c4;
+  const lam = 34.35 + 0.083091*d + 0.329*sd(V) + B, De = 3.12*sd(lam + 42.8);
+  return [[u1,r1],[u2,r2],[u3,r3],[u4,r4]].map(([u,rr], i) => ({n: JMOONS[i], X: rr*sd(u), Y: -rr*cd(u)*sd(De)}));
+}
+
 /* ================= datos del cielo ================= */
 const NOW0 = Date.now();
 const T0 = (jdOf(NOW0) - 2451545)/36525;
 const PREC = precessionMatrix(T0);
 const pv = (ra, dec) => mulMV(PREC, vec(ra, dec));
+const POLEV = {}; for (const k in BODY_POLE) POLEV[k] = pv(...BODY_POLE[k]);
 
 const NS = SKY.S.length/4;
 const SX = new Float32Array(NS), SY = new Float32Array(NS), SZ = new Float32Array(NS), SMAG = new Float32Array(NS), SBV = new Float32Array(NS);
@@ -408,21 +434,24 @@ function frameSetup(){
   const bodies = [];
   const sunG = [-earth[0], -earth[1], -earth[2]];
   const sunEq = mulMV(PREC, eclToEq(norm(sunG)));
-  bodies.push({k:'sol', n:'Sol', v:sunEq, col:'#ffe27a', dist: Math.hypot(...sunG)});
+  bodies.push({k:'sol', n:'Sol', v:sunEq, col:'#ffe27a', dist: Math.hypot(...sunG), illum: 1}); bodies[0].rho = Math.asin(BODY_KM.sol/(bodies[0].dist*1.496e8));
   const mo = moonEcl(T), epsD = (23.439291 - 0.0130042*T)*D2R;
   let mv = eclToEq(mo.v, epsD); // de la fecha
   // paralaje topocéntrico
   mv = norm([mv[0]*mo.r - Ue[0], mv[1]*mo.r - Ue[1], mv[2]*mo.r - Ue[2]]);
   const elong = Math.acos(clamp(dot(mv, sunEq), -1, 1));
-  bodies.push({k:'lun', n:'Luna', v:mv, col:'#e8e6dc', illum:(1-Math.cos(elong))/2, elong, waxing: null, distKm: mo.r*6378});
+  bodies.push({k:'lun', n:'Luna', v:mv, col:'#e8e6dc', illum:(1-Math.cos(elong))/2, elong, waxing: null, distKm: mo.r*6378, rho: Math.asin(BODY_KM.lun/(mo.r*6378))});
   for (const p of PLANETS){
     const h = helio(p.k, T); const g = [h[0]-earth[0], h[1]-earth[1], h[2]-earth[2]];
-    bodies.push({k:p.k, n:p.n, v: mulMV(PREC, eclToEq(norm(g))), col:p.col, sz:p.sz, dist: Math.hypot(...g)});
+    const dist = Math.hypot(...g), rh = Math.hypot(...h), Re = Math.hypot(...earth);
+    const cosi = clamp((rh*rh + dist*dist - Re*Re)/(2*rh*dist), -1, 1);
+    bodies.push({k:p.k, n:p.n, v: mulMV(PREC, eclToEq(norm(g))), col:p.col, sz:p.sz, dist, illum:(1+cosi)/2, rho: Math.asin(BODY_KM[p.k]/(dist*1.496e8))});
   }
   // creciente o menguante: longitud eclíptica Luna - Sol
   const lonOf = v => { const e = [v[0], v[1]*Math.cos(-EPS0) - v[2]*Math.sin(-EPS0), v[1]*Math.sin(-EPS0) + v[2]*Math.cos(-EPS0)]; return Math.atan2(e[1], e[0])*R2D; };
   bodies[1].waxing = wrap360(lonOf(mv) - lonOf(sunEq)) < 180;
   F.bodies = bodies;
+  F.jmoons = jupiterMoons(jd);
   F.sunAlt = Math.asin(dot(sunEq, Ue))*R2D;
 }
 function proj(v){ // vector ecuatorial -> pantalla
@@ -502,11 +531,16 @@ function draw(){
     const m = SMAG[i]; if (m > lim) break; // ordenadas por brillo
     const p = proj([SX[i], SY[i], SZ[i]]); if (!onScreen(p, 10)) continue;
     let r = Math.max(0.55, (lim + 1.2 - m) * 0.42 * zoomK);
-    r = Math.min(r, 7);
+    const close = S.fov < 15;
+    r = Math.min(r, close ? 9 : 7);
     const a = clamp((lim + 0.8 - m)/2.2, 0.25, 1) * starDim;
     const col = SCOL[i];
-    if (m < 1.6) { const g = ctx.createRadialGradient(p[0],p[1],0,p[0],p[1],r*3.2); g.addColorStop(0,`rgba(${col},${0.45*a})`); g.addColorStop(1,`rgba(${col},0)`); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0],p[1],r*3.2,0,6.283); ctx.fill(); }
+    if (m < 1.6 || (close && m < 4)) { const gr = r*(close ? 4.5 : 3.2); const g = ctx.createRadialGradient(p[0],p[1],0,p[0],p[1],gr); g.addColorStop(0,`rgba(${col},${0.5*a})`); g.addColorStop(1,`rgba(${col},0)`); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0],p[1],gr,0,6.283); ctx.fill(); }
+    if (close && m < 3) { // destellos en cruz, como en una foto por telescopio
+      const L = r*(6 - m); ctx.lineWidth = 1; ctx.strokeStyle = `rgba(${col},${0.55*a})`; ctx.beginPath();
+      ctx.moveTo(p[0]-L,p[1]); ctx.lineTo(p[0]+L,p[1]); ctx.moveTo(p[0],p[1]-L); ctx.lineTo(p[0],p[1]+L); ctx.stroke(); }
     ctx.fillStyle = `rgba(${col},${a})`; ctx.beginPath(); ctx.arc(p[0],p[1],r,0,6.283); ctx.fill();
+    if (close && r > 2.5) { ctx.fillStyle = `rgba(255,255,255,${0.85*a})`; ctx.beginPath(); ctx.arc(p[0],p[1],r*0.45,0,6.283); ctx.fill(); }
     if (m < 5 || STARNAME.has(i)) hits.push({x:p[0], y:p[1], w: m, o:{type:'star', i}});
   }
 
@@ -529,14 +563,14 @@ function draw(){
   }
   // nombres de estrellas
   if (S.layers.snames) {
-    const nl = S.fov > 100 ? 1.0 : S.fov > 60 ? 1.9 : S.fov > 30 ? 2.8 : S.fov > 15 ? 4 : 5.2;
+    const nl = S.fov > 100 ? 1.0 : S.fov > 60 ? 1.9 : S.fov > 30 ? 2.8 : S.fov > 15 ? 4 : S.fov > 6 ? 5.2 : 7;
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '12px system-ui';
     for (const [i, s] of STARNAME) {
       if (SMAG[i] > nl) continue;
       const label = s.proper || (S.fov < 30 ? s.bayer : ''); if (!label) continue;
       const p = proj([SX[i],SY[i],SZ[i]]); if (!onScreen(p)) continue;
       ctx.fillStyle = `rgba(225,230,245,${0.8*F.starDim})`;
-      ctx.fillText(label, p[0] + 6 + 2*zoomK, p[1] - 6);
+      ctx.fillText(S.fov < 6 ? `${label} · ${fmt(SMAG[i],1)}` : label, p[0] + 6 + Math.min(2*zoomK, 10), p[1] - 6);
     }
   }
 
@@ -545,37 +579,125 @@ function draw(){
   drawReticle();
   updateReadout();
 }
+function bodyFrame(b, c, scale){
+  // ejes locales del disco: x = oeste del cuerpo, y = su polo norte; en píxeles por radio del cuerpo
+  const v = b.v, p = POLEV[b.k], pd = dot(p, v);
+  const ps = norm([p[0]-pd*v[0], p[1]-pd*v[1], p[2]-pd*v[2]]), w = norm(cross(v, ps)), e = 1e-6;
+  const sd = t => { const q = proj(norm([v[0]+e*t[0], v[1]+e*t[1], v[2]+e*t[2]])); return q ? [(q[0]-c[0])/e*b.rho*scale, (q[1]-c[1])/e*b.rho*scale] : [0,0]; };
+  const sun = F.bodies[0].v;
+  return {w, ps, sw: sd(w), sp: sd(ps), sunAng: Math.atan2(dot(sun, ps), dot(sun, w))};
+}
+function phaseShade(k, ang, alpha){
+  if (k > 0.995) return;
+  ctx.save(); ctx.rotate(ang);
+  const rx = Math.abs(1 - 2*k);
+  ctx.beginPath(); ctx.arc(0,0,1.05,0,2*Math.PI);
+  ctx.moveTo(0,-1); ctx.arc(0,0,1,-Math.PI/2,Math.PI/2,false);
+  if (k >= 0.5) ctx.ellipse(0,0,rx,1,0,Math.PI/2,3*Math.PI/2,false); else ctx.ellipse(0,0,rx,1,0,Math.PI/2,-Math.PI/2,true);
+  ctx.closePath(); ctx.fillStyle = `rgba(3,4,9,${alpha})`; ctx.fill('evenodd'); ctx.restore();
+}
+function litPath(k, ang){ // región iluminada del disco (radio 1)
+  const rx = Math.abs(1 - 2*k);
+  ctx.save(); ctx.rotate(ang); ctx.beginPath(); ctx.moveTo(0,-1); ctx.arc(0,0,1,-Math.PI/2,Math.PI/2,false);
+  if (k >= 0.5) ctx.ellipse(0,0,rx,1,0,Math.PI/2,3*Math.PI/2,false); else ctx.ellipse(0,0,rx,1,0,Math.PI/2,-Math.PI/2,true);
+  ctx.closePath(); ctx.restore();
+}
+function radial(c0, c1){ const g = ctx.createRadialGradient(-0.25,0.25,0.05,0,0,1.05); g.addColorStop(0,c0); g.addColorStop(1,c1); return g; }
+function paintSurface(b, ob){
+  const band = (y0, y1, col) => { ctx.fillStyle = col; ctx.fillRect(-1.1, y0*ob, 2.2, (y1-y0)*ob); };
+  switch (b.k) {
+    case 'sol': ctx.fillStyle = radial('#fffbe6', '#ffc24a'); ctx.fillRect(-1.1,-1.1,2.2,2.2); break;
+    case 'lun':
+      ctx.fillStyle = radial('#e4e2d8', '#b9b6ab'); ctx.fillRect(-1.1,-1.1,2.2,2.2);
+      for (const [la, lo, r] of MARIA) { const cl = Math.cos(la*D2R), x = cl*Math.sin(lo*D2R), y = Math.sin(la*D2R), rr = r*D2R*1.25;
+        if (cl*Math.cos(lo*D2R) <= 0) continue;
+        ctx.save(); ctx.translate(x, y); ctx.scale(Math.max(.25, Math.cos(lo*D2R)), Math.max(.25, cl));
+        const g = ctx.createRadialGradient(0,0,0,0,0,rr); g.addColorStop(0,'rgba(88,92,104,.6)'); g.addColorStop(0.6,'rgba(88,92,104,.45)'); g.addColorStop(1,'rgba(88,92,104,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0,0,rr,0,2*Math.PI); ctx.fill(); ctx.restore(); }
+      ctx.fillStyle = 'rgba(255,255,250,.85)';
+      for (const [la, lo, r] of [[-43,-11,.035],[10,-20,.025],[24,-47,.02]]) { const cl = Math.cos(la*D2R); ctx.beginPath(); ctx.arc(cl*Math.sin(lo*D2R), Math.sin(la*D2R), r, 0, 2*Math.PI); ctx.fill(); }
+      break;
+    case 'mer': ctx.fillStyle = radial('#c9c0b6', '#8e857c'); ctx.fillRect(-1.1,-1.1,2.2,2.2); break;
+    case 'ven': ctx.fillStyle = radial('#fffaf0', '#e8d7a6'); ctx.fillRect(-1.1,-1.1,2.2,2.2); break;
+    case 'mar': ctx.fillStyle = radial('#e98a52', '#a8441c'); ctx.fillRect(-1.1,-1.1,2.2,2.2);
+      ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.beginPath(); ctx.ellipse(0, 0.95, 0.38, 0.12, 0, 0, 2*Math.PI); ctx.ellipse(0, -0.95, 0.3, 0.1, 0, 0, 2*Math.PI); ctx.fill(); break;
+    case 'jup': ctx.fillStyle = radial('#f3e4c4', '#c9ad84'); ctx.fillRect(-1.1,-1.1,2.2,2.2);
+      band(0.08,0.30,'rgba(150,98,64,.75)'); band(-0.32,-0.10,'rgba(150,98,64,.75)'); band(0.42,0.52,'rgba(140,105,80,.45)');
+      band(-0.52,-0.44,'rgba(140,105,80,.45)'); band(0.70,1.1,'rgba(120,112,105,.45)'); band(-1.1,-0.70,'rgba(120,112,105,.45)'); break;
+    case 'sat': ctx.fillStyle = radial('#f3e2b4', '#c8ad78'); ctx.fillRect(-1.1,-1.1,2.2,2.2);
+      band(0.15,0.35,'rgba(175,140,90,.4)'); band(-0.35,-0.15,'rgba(175,140,90,.4)'); band(0.72,1.1,'rgba(150,150,125,.4)'); band(-1.1,-0.72,'rgba(150,150,125,.4)'); break;
+    case 'ura': ctx.fillStyle = radial('#d2f6f6', '#7fcfd6'); ctx.fillRect(-1.1,-1.1,2.2,2.2); break;
+    case 'nep': ctx.fillStyle = radial('#8fb0ff', '#2f58d6'); ctx.fillRect(-1.1,-1.1,2.2,2.2); break;
+  }
+}
+function drawRings(b, fr, front){
+  const q = cross(POLEV.sat, fr.w), qy = dot(q, fr.ps), qz = -dot(q, b.v);
+  const t0 = (front === (qz > 0)) ? 0 : Math.PI, n = 48;
+  for (const [r1, r2, col] of [[1.24,1.53,'rgba(170,160,140,.3)'],[1.53,1.95,'rgba(236,224,190,.95)'],[2.03,2.27,'rgba(210,198,166,.85)']]) {
+    ctx.beginPath();
+    for (let j=0;j<=n;j++){ const t = t0 + Math.PI*j/n; ctx.lineTo(r2*Math.cos(t), r2*qy*Math.sin(t)); }
+    for (let j=n;j>=0;j--){ const t = t0 + Math.PI*j/n; ctx.lineTo(r1*Math.cos(t), r1*qy*Math.sin(t)); }
+    ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+  }
+}
 function drawBody(b, zoomK){
-  const p = proj(b.v); if (!onScreen(p, 30)) return;
-  const discR = 0.2666*D2R*F.s; // radio angular ~0.27°
+  const p = proj(b.v); if (!p) return;
+  const c = [p[0], p[1]];
+  const Rtrue = Math.hypot(...bodyFrame(b, c, 1).sw);
+  const big = b.k === 'sol' || b.k === 'lun';
+  const minR = big ? 9 : b.sz * Math.max(1, zoomK*0.9);
+  const reach = Math.max(minR, Rtrue) * (b.k === 'jup' ? 28 : b.k === 'sat' ? 2.4 : 1.2) + 40;
+  if (!onScreen(p, reach)) return;
   ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '600 12px system-ui';
-  if (b.k === 'sol') {
-    const r = Math.max(9, discR);
-    const g = ctx.createRadialGradient(p[0],p[1],r*.6,p[0],p[1],r*3.5); g.addColorStop(0,'rgba(255,226,122,.6)'); g.addColorStop(1,'rgba(255,226,122,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0],p[1],r*3.5,0,6.283); ctx.fill();
-    ctx.fillStyle = '#ffe27a'; ctx.beginPath(); ctx.arc(p[0],p[1],r,0,6.283); ctx.fill();
-    ctx.fillStyle = '#ffe27a'; ctx.fillText('Sol', p[0]+r+5, p[1]);
-    hits.push({x:p[0], y:p[1], w:-30, o:{type:'body', k:b.k}}); return;
+  let R;
+  if (!big && Rtrue < 2.5) { // punto brillante
+    R = minR;
+    ctx.fillStyle = b.col; ctx.beginPath(); ctx.arc(p[0],p[1],R,0,6.283); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,200,107,.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p[0],p[1],R+3.5,0,6.283); ctx.stroke();
+  } else { // disco con detalle
+    R = Math.max(Rtrue, big ? 9 : b.sz);
+    const fr = bodyFrame(b, c, R/Rtrue);
+    if (b.k === 'sol') { const gr = Math.min(R*3.5, R + 90); const g = ctx.createRadialGradient(p[0],p[1],R*.9,p[0],p[1],gr); g.addColorStop(0,'rgba(255,226,122,.55)'); g.addColorStop(1,'rgba(255,226,122,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0],p[1],gr,0,6.283); ctx.fill(); }
+    ctx.save(); ctx.transform(fr.sw[0], fr.sw[1], fr.sp[0], fr.sp[1], c[0], c[1]);
+    const ob = OBL[b.k] || 1;
+    if (b.k === 'sat') drawRings(b, fr, false);
+    ctx.save(); ctx.beginPath(); ctx.ellipse(0,0,1,ob,0,0,2*Math.PI); ctx.clip();
+    if (b.k !== 'sol' && b.k !== 'lun' && b.illum < 0.995) { litPath(b.illum, fr.sunAng); ctx.clip(); } // lado oscuro invisible
+    paintSurface(b, ob);
+    const g = ctx.createRadialGradient(0,0,0.3,0,0,1); g.addColorStop(0,'rgba(0,0,0,0)'); g.addColorStop(1, b.k === 'sol' ? 'rgba(150,50,0,.5)' : 'rgba(0,0,0,.3)');
+    ctx.fillStyle = g; ctx.fillRect(-1.1,-1.1,2.2,2.2);
+    if (b.k === 'lun') phaseShade(b.illum, fr.sunAng, 0.86);
+    ctx.restore();
+    if (b.k === 'sat') drawRings(b, fr, true);
+    ctx.restore();
   }
-  if (b.k === 'lun') {
-    const r = Math.max(9, discR);
-    // dirección hacia el Sol en pantalla
-    const sun = F.bodies[0].v; const t = [b.v[0]+(sun[0]-b.v[0])*0.02, b.v[1]+(sun[1]-b.v[1])*0.02, b.v[2]+(sun[2]-b.v[2])*0.02];
-    const q = proj(norm(t)); const ang = q ? Math.atan2(q[1]-p[1], q[0]-p[0]) : 0;
-    ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(ang);
-    ctx.fillStyle = 'rgba(60,62,70,.95)'; ctx.beginPath(); ctx.arc(0,0,r,0,6.283); ctx.fill();
-    const k = b.illum, rx = r*Math.abs(1 - 2*k);
-    ctx.fillStyle = '#efece0'; ctx.beginPath(); ctx.arc(0,0,r,-Math.PI/2, Math.PI/2, false);
-    if (k >= 0.5) ctx.ellipse(0,0,rx,r,0,Math.PI/2, 3*Math.PI/2, false); else ctx.ellipse(0,0,rx,r,0,Math.PI/2,-Math.PI/2, true);
-    ctx.fill(); ctx.restore();
-    ctx.fillStyle = '#efece0'; ctx.fillText('Luna', p[0]+r+5, p[1]);
-    hits.push({x:p[0], y:p[1], w:-30, o:{type:'body', k:b.k}}); return;
+  // lunas de Júpiter
+  if (b.k === 'jup' && Rtrue*26 > 8) {
+    const fr = bodyFrame(b, c, 1), ob = OBL.jup, mr = Math.max(1.3, 0.037*Rtrue);
+    ctx.font = '11px system-ui'; ctx.textAlign = 'center';
+    for (const m of F.jmoons) {
+      if (m.X*m.X + (m.Y/ob)*(m.Y/ob) < 1.05) continue; // delante o detrás del disco
+      const x = c[0] + m.X*fr.sw[0] + m.Y*fr.sp[0], y = c[1] + m.X*fr.sw[1] + m.Y*fr.sp[1];
+      ctx.fillStyle = '#f2eee2'; ctx.beginPath(); ctx.arc(x, y, mr, 0, 6.283); ctx.fill();
+      if (Rtrue*5.9 > 16) { ctx.fillStyle = 'rgba(230,232,240,.8)'; ctx.fillText(m.n, x, y + mr + 9); }
+    }
+    ctx.textAlign = 'left'; ctx.font = '600 12px system-ui';
   }
-  const r = b.sz * Math.max(1, zoomK*0.9);
-  ctx.fillStyle = b.col; ctx.beginPath(); ctx.arc(p[0],p[1],r,0,6.283); ctx.fill();
-  ctx.strokeStyle = 'rgba(255,200,107,.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(p[0],p[1],r+3.5,0,6.283); ctx.stroke();
-  ctx.fillStyle = b.col; ctx.fillText(b.n, p[0]+r+6, p[1]);
-  hits.push({x:p[0], y:p[1], w:-5, o:{type:'body', k:b.k}});
+  // etiqueta
+  const off = R*(b.k === 'sat' && R > b.sz ? 2.35 : 1) + 6;
+  const sec = b.rho*2*R2D*3600;
+  const sub = Rtrue > 12 ? `${sec >= 120 ? fmt(sec/60,1)+'′' : fmt(sec,0)+'″'} de diámetro${b.k !== 'sol' ? ` · ${Math.round(b.illum*100)}% iluminado` : ''}` : '';
+  ctx.font = '11px system-ui'; const tw = Math.max(ctx.measureText(sub).width, 60);
+  let lx = p[0] + off, ly = p[1];
+  if (lx + tw > W - 62) { // no cabe a la derecha: debajo del disco, centrado
+    ctx.textAlign = 'center'; lx = clamp(p[0], tw/2 + 8, W - 62 - tw/2); ly = p[1] + Math.max(R, 9)*(b.k === 'sat' && R > b.sz ? 1.1 : 1) + 16;
+  }
+  ctx.font = '600 12px system-ui'; ctx.fillStyle = b.k === 'sol' ? '#ffe27a' : b.k === 'lun' ? '#efece0' : b.col;
+  ctx.fillText(b.n, lx, ly);
+  if (sub) { ctx.font = '11px system-ui'; ctx.fillStyle = 'rgba(200,205,220,.85)'; ctx.fillText(sub, lx, ly + 15); }
+  ctx.textAlign = 'left';
+  hits.push({x:p[0], y:p[1], w: big ? -30 : -5, r: R*(b.k === 'sat' ? 2.3 : 1), o:{type:'body', k:b.k}});
 }
 function polyline(pts, closed=false, maxGap=0){
   let prev = null; ctx.beginPath();
@@ -700,11 +822,13 @@ let anim = null;
 function updateCamera(){
   if (S.mode === 'manual') {
     if (anim) { const t = clamp((performance.now() - anim.t0)/700, 0, 1), e = t<.5 ? 2*t*t : 1 - Math.pow(-2*t+2,2)/2;
-      S.az = anim.az0 + wrap180(anim.az1 - anim.az0)*e; S.alt = anim.alt0 + (anim.alt1 - anim.alt0)*e; if (t >= 1) anim = null; }
+      S.az = anim.az0 + wrap180(anim.az1 - anim.az0)*e; S.alt = anim.alt0 + (anim.alt1 - anim.alt0)*e;
+      if (anim.fov1) S.fov = anim.fov0*Math.pow(anim.fov1/anim.fov0, e); if (t >= 1) anim = null; }
+    else if (S.follow && F.Ue) { const v = S.follow.vec(); S.az = azOf(v); S.alt = clamp(altOf(v), -89.9, 89.9); }
     cam = camFromAzAlt(S.az, S.alt);
   } else if (sens.f) {
     // suavizado (salto directo si el cambio es grande, para no voltear la imagen)
-    const k = (dot(cam.f, sens.f) < 0.5 || dot(cam.u, sens.u) < 0.5) ? 1 : 0.22;
+    const k = (dot(cam.f, sens.f) < 0.5 || dot(cam.u, sens.u) < 0.5) ? 1 : 0.22*clamp(S.fov/30, 0.25, 1);
     const f = norm([cam.f[0] + (sens.f[0]-cam.f[0])*k, cam.f[1] + (sens.f[1]-cam.f[1])*k, cam.f[2] + (sens.f[2]-cam.f[2])*k]);
     let u = [cam.u[0] + (sens.u[0]-cam.u[0])*k, cam.u[1] + (sens.u[1]-cam.u[1])*k, cam.u[2] + (sens.u[2]-cam.u[2])*k];
     const uf = dot(u, f); u = norm([u[0]-uf*f[0], u[1]-uf*f[1], u[2]-uf*f[2]]);
@@ -714,10 +838,10 @@ function updateCamera(){
   if (Math.abs(cam.f[2]) > 0.995) F.viewAz = wrap360(Math.atan2(-cam.u[0]*Math.sign(cam.f[2]), -cam.u[1]*Math.sign(cam.f[2]))*R2D);
   F.viewAlt = Math.asin(clamp(cam.f[2], -1, 1))*R2D;
 }
-function goTo(v){ // apunta la vista manual a un vector ecuatorial
+function goTo(v, fov){ // apunta la vista manual a un vector ecuatorial
   frameSetup();
   const alt = altOf(v), az = azOf(v);
-  if (S.mode === 'manual') { anim = {t0: performance.now(), az0: S.az, alt0: S.alt, az1: az, alt1: clamp(alt, -85, 88)}; }
+  if (S.mode === 'manual') { anim = {t0: performance.now(), az0: S.az, alt0: S.alt, az1: az, alt1: clamp(alt, -85, 88), fov0: S.fov, fov1: fov}; }
 }
 
 /* ================= sensores ================= */
@@ -805,8 +929,8 @@ cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptr
 cv.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
-  if (ptrs.size === 2 && gest) { const [a,b] = [...ptrs.values()]; const d = Math.hypot(a.x-b.x, a.y-b.y); S.fov = clamp(gest.fov * gest.d / d, 4, 150); return; }
-  if (ptrs.size === 1 && S.mode === 'manual') { anim = null; const k = S.fov / W; S.az = wrap360(S.az - dx*k); S.alt = clamp(S.alt + dy*k, -89.9, 89.9); }
+  if (ptrs.size === 2 && gest) { const [a,b] = [...ptrs.values()]; const d = Math.hypot(a.x-b.x, a.y-b.y); S.fov = clamp(gest.fov * gest.d / d, FOV_MIN, FOV_MAX); return; }
+  if (ptrs.size === 1 && S.mode === 'manual') { anim = null; if (S.follow && Math.hypot(e.clientX-p.x0, e.clientY-p.y0) > 12) { S.follow = null; toast('Dejé de seguir el objeto'); } const k = S.fov / W; S.az = wrap360(S.az - dx*k); S.alt = clamp(S.alt + dy*k, -89.9, 89.9); }
 });
 const endPtr = e => {
   const p = ptrs.get(e.pointerId); ptrs.delete(e.pointerId); if (ptrs.size < 2) gest = null;
@@ -815,12 +939,12 @@ const endPtr = e => {
 };
 let gestHintShown = false;
 cv.addEventListener('pointerup', endPtr); cv.addEventListener('pointercancel', e => { ptrs.delete(e.pointerId); gest = null; });
-cv.addEventListener('wheel', e => { e.preventDefault(); S.fov = clamp(S.fov * Math.exp(e.deltaY*0.001), 4, 150); }, {passive:false});
-$('#zin').onclick = () => S.fov = clamp(S.fov/1.4, 4, 150);
-$('#zout').onclick = () => S.fov = clamp(S.fov*1.4, 4, 150);
+cv.addEventListener('wheel', e => { e.preventDefault(); S.fov = clamp(S.fov * Math.exp(e.deltaY*0.001), FOV_MIN, FOV_MAX); }, {passive:false});
+$('#zin').onclick = () => S.fov = clamp(S.fov/1.4, FOV_MIN, FOV_MAX);
+$('#zout').onclick = () => S.fov = clamp(S.fov*1.4, FOV_MIN, FOV_MAX);
 function tap(x, y){
   let best = null, bs = 1e9;
-  for (const h of hits) { const d = Math.hypot(h.x-x, h.y-y); if (d > 30) continue; const sc = d + h.w*3; if (sc < bs) { bs = sc; best = h; } }
+  for (const h of hits) { const d = Math.hypot(h.x-x, h.y-y); if (d > Math.max(30, h.r || 0)) continue; const sc = d + h.w*3; if (sc < bs) { bs = sc; best = h; } }
   if (best) { showInfo(best.o); return; }
   // tocar el cielo vacío: muestra la constelación de ese punto
   const X = (x - F.cx)/F.s, Y = -(y - F.cy)/F.s, r2 = X*X+Y*Y;
@@ -875,7 +999,7 @@ function showInfo(o){
       <dt>Brillo</dt><dd>magnitud ${fmt(SMAG[i],1)} ${SMAG[i] < 1 ? '— de las más brillantes del cielo' : SMAG[i] < 2.5 ? '— muy fácil de ver' : SMAG[i] < 4 ? '— visible fuera de la ciudad' : '— necesita cielo oscuro'}</dd>
       <dt>Color</dt><dd>${cn}: ${temp}</dd>${posLine(info.vec())}<dt>Hoy</dt><dd>${riseSet(info.vec)}</dd></dl>
       <p class="sub">La magnitud funciona al revés: mientras más bajo el número, más brillante. Cada punto menos es unas 2,5 veces más brillo.</p>`;
-    html += `<div class="row"><button class="btn pri" data-guide>🎯 Guíame hasta ella</button>${S.mode === 'sensor' ? '<button class="btn" data-calib>🧭 Calibrar con esta estrella</button>' : ''}${con ? `<button class="btn" data-con="${con.id}">Ver ${con.es}</button>` : ''}</div>`;
+    html += `<div class="row"><button class="btn pri" data-guide>🎯 Guíame hasta ella</button><button class="btn" data-zoom>🔍 Ver de cerca</button>${S.mode === 'sensor' ? '<button class="btn" data-calib>🧭 Calibrar con esta estrella</button>' : ''}${con ? `<button class="btn" data-con="${con.id}">Ver ${con.es}</button>` : ''}</div>`;
   } else if (o.type === 'con') {
     const c = CONS.get(o.id), v = info.vec(), al = altOf(v);
     html += `<p class="sub">Nombre oficial: <i>${c.la}</i> · genitivo <i>${c.gen}</i></p>`;
@@ -883,19 +1007,22 @@ function showInfo(o){
     html += `<dl class="kv">${posLine(v)}<dt>Hoy</dt><dd>${riseSet(info.vec)}</dd></dl>`;
     const st = c.stars.filter(i => STARNAME.get(i).proper || SMAG[i] < 3.5).slice(0, 6);
     if (st.length) html += `<div class="sec">Estrellas principales</div><div class="chips">${st.map(i => `<button class="chip" data-star="${i}">${starTitle(i).main} <small style="color:var(--tx2)">${fmt(SMAG[i],1)}</small></button>`).join('')}</div>`;
-    html += `<div class="row"><button class="btn pri" data-guide>🎯 Guíame hasta ella</button></div>`;
+    html += `<div class="row"><button class="btn pri" data-guide>🎯 Guíame hasta ella</button><button class="btn" data-zoom>🔍 Ver de cerca</button></div>`;
   } else {
     const b = F.bodies.find(x => x.k === o.k), v = b.v;
     html += `<p class="sub">${o.k === 'sol' ? 'Estrella' : o.k === 'lun' ? 'Satélite de la Tierra' : 'Planeta'} · ahora en <b>${CONS.get(constellationAt(v))?.es || ''}</b></p>`;
     html += `<div class="tip">${BODY_INFO[o.k]}</div><dl class="kv">${posLine(v)}<dt>Hoy</dt><dd>${riseSet(bodyVec(o.k))}</dd>`;
+    html += `<dt>Tamaño aparente</dt><dd>${(() => { const sec = b.rho*2*R2D*3600; return sec >= 120 ? fmt(sec/60,1) + '′ (minutos de arco)' : fmt(sec,1) + '″ (segundos de arco)'; })()}${o.k === 'jup' ? ' · con zoom verás sus 4 lunas grandes' : o.k === 'sat' ? ' · con zoom verás sus anillos' : o.k === 'ven' || o.k === 'mer' ? ' · con zoom verás su fase, como una pequeña luna' : ''}</dd>`;
+    if (o.k !== 'sol' && o.k !== 'lun') html += `<dt>Iluminado</dt><dd>${Math.round(b.illum*100)}% visto desde la Tierra</dd>`;
     if (o.k === 'lun') html += `<dt>Fase</dt><dd>${moonPhase(b)} · ${Math.round(b.illum*100)}% iluminada</dd><dt>Distancia</dt><dd>${fmt(Math.round(b.distKm/100)*100)} km</dd>`;
     else html += `<dt>Distancia</dt><dd>${fmt(b.dist,2)} UA (${fmt(b.dist*149.6,0)} millones de km)${b.dist ? ` · su luz tarda ${fmt(b.dist*8.317,1)} min` : ''}</dd>`;
     html += `</dl>`;
     if (o.k !== 'sol' && o.k !== 'lun') html += `<p class="sub">Los planetas no titilan como las estrellas y se mueven poco a poco sobre la eclíptica (línea punteada).</p>`;
-    html += `<div class="row"><button class="btn pri" data-guide>🎯 Guíame</button></div>`;
+    html += `<div class="row"><button class="btn pri" data-zoom>🔭 Ver de cerca</button><button class="btn" data-guide>🎯 Guíame</button></div>`;
   }
   $('#infoTitle').textContent = title; $('#infoBody').innerHTML = html; openSheet('p-info');
   const gb = $('#infoBody [data-guide]'); if (gb) gb.onclick = () => { setTarget(info.name, info.vec); closeSheets(); };
+  const zb = $('#infoBody [data-zoom]'); if (zb) zb.onclick = () => { zoomTo(o); closeSheets(); };
   const cb = $('#infoBody [data-calib]'); if (cb) cb.onclick = () => calibrateWith(info.vec());
   $('#infoBody').querySelectorAll('[data-con]').forEach(b => b.onclick = () => showInfo({type:'con', id:b.dataset.con}));
   $('#infoBody').querySelectorAll('[data-star]').forEach(b => b.onclick = () => showInfo({type:'star', i:+b.dataset.star}));
@@ -903,7 +1030,21 @@ function showInfo(o){
 function moonPhase(b){ const k = b.illum; if (k < 0.03) return 'Luna nueva'; if (k > 0.97) return 'Luna llena';
   if (Math.abs(k-0.5) < 0.06) return b.waxing ? 'Cuarto creciente' : 'Cuarto menguante';
   return k < 0.5 ? (b.waxing ? 'Creciente' : 'Menguante') : (b.waxing ? 'Gibosa creciente' : 'Gibosa menguante'); }
+function zoomTo(o){
+  frameSetup(); const inf = objInfo(o); let fov = 2.5;
+  if (o.type === 'body') { const b = F.bodies.find(x => x.k === o.k), d = b.rho*2*R2D;
+    fov = o.k === 'sol' || o.k === 'lun' ? d/0.45 : o.k === 'jup' ? d*24 : o.k === 'sat' ? d*2.3/0.5 : d/0.3; }
+  else if (o.type === 'con') { const c = CONS.get(o.id), v0 = c.labels[0].v; let mx = 2*D2R;
+    for (const seg of c.lines) for (const q of seg) mx = Math.max(mx, Math.acos(clamp(dot(q, v0), -1, 1))); fov = mx*R2D*2.6; }
+  fov = clamp(fov, FOV_MIN, 120);
+  if (S.mode === 'sensor') { setMode('manual'); toast('Pasé a modo manual: con el celular en la mano la imagen temblaría mucho.', 3500); }
+  S.target = null; S.follow = o.type === 'con' ? null : {name: inf.name, vec: inf.vec};
+  goTo(inf.vec(), fov);
+  if (S.follow) setTimeout(() => toast(`Siguiendo a ${inf.name} mientras gira el cielo · arrastra para soltar`, 3000), 800);
+  if (altOf(inf.vec()) < 0) toast(`${inf.name} está bajo el horizonte ahora.`, 3000);
+}
 function setTarget(name, vecFn){
+  S.follow = null;
   S.target = {name, vec: vecFn, reached: false};
   if (S.mode === 'manual') goTo(vecFn());
   else toast(`Sigue la flecha dorada para encontrar ${name}`);
@@ -1073,6 +1214,8 @@ function loop(t){
   if (t - lastStatus > 5000 || S.play) { lastStatus = t; updateStatus(); }
   updateCamera();
   draw();
+  const zl = (S.fov >= 1 ? fmt(S.fov, S.fov < 10 ? 1 : 0) + '°' : fmt(S.fov*60, S.fov*60 < 10 ? 1 : 0) + '′') + '<br>×' + fmt(Math.max(1, 60/S.fov), 0);
+  if (zl !== loop._zl) { loop._zl = zl; $('#zlbl').innerHTML = zl; }
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
