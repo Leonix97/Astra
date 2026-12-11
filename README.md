@@ -10,4 +10,4 @@ App web para reconocer estrellas, constelaciones y planetas apuntando el celular
 
 Para que funcionen el GPS y la brújula, ábrela por HTTPS (GitHub Pages).
 
-Datos: catálogo Hipparcos hasta magnitud 6 vía d3-celestial (BSD-3); planetas con elementos orbitales aproximados de JPL.
+Datos: catálogo Hipparcos hasta magnitud 6 vía d3-celestial (BSD-3); distancias, tipos espectrales, luminosidades y constelación de cada estrella tomados de la base de datos HYG v4.0 de David Nash / astronexus (CC BY-SA 4.0, https://github.com/astronexus/HYG-Database); los datos derivados de HYG incluidos en index.html se comparten bajo la misma licencia CC BY-SA 4.0. Planetas con elementos orbitales aproximados de JPL.
