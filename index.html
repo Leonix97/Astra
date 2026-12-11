@@ -50,7 +50,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 #roDir small{font-weight:500;color:var(--tx2)}
 #roWhat{font-size:13px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #roWhat b{color:var(--acc);font-weight:600}
-#tools{pointer-events:auto;max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+#tools{pointer-events:auto;max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
 #tools button{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 4px 7px;font-size:12px;color:var(--tx2);display:flex;flex-direction:column;align-items:center;gap:3px}
 #tools button svg{width:22px;height:22px;stroke:var(--tx);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 #tools button.on{border-color:var(--acc);color:var(--acc)}
@@ -98,6 +98,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .tog{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line);font-size:14px}
 .tog input{width:20px;height:20px;accent-color:var(--acc)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip.on{border-color:var(--acc);color:var(--acc);background:rgba(255,200,107,.12)}
 .chip{padding:7px 11px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid var(--line);font-size:13px}
 .opts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 .opts button{padding:12px 8px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid var(--line);font-weight:600}
@@ -139,12 +140,14 @@ input[type=range]{width:100%;accent-color:var(--acc)}
     <button data-p="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg>Buscar</button>
     <button data-p="learn"><svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>Aprender</button>
     <button data-p="time"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>Tiempo</button>
+    <button data-p="deep"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9.5" ry="3.6" transform="rotate(-25 12 12)"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/></svg>Más allá</button>
     <button data-p="settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Ajustes</button>
   </div>
 </div>
 
 <!-- sheets -->
 <section class="sheet" id="p-info"><div class="grab"></div><header><h2 id="infoTitle"></h2><button class="x" data-close>×</button></header><div class="body" id="infoBody"></div></section>
+<section class="sheet" id="p-deep"><div class="grab"></div><header><h2>Más allá de las constelaciones</h2><button class="x" data-close>×</button></header><div class="body" id="deepBody"></div></section>
 <section class="sheet" id="p-search"><div class="grab"></div><header><h2>Buscar en el cielo</h2><button class="x" data-close>×</button></header>
   <input type="search" id="q" placeholder="Constelación, estrella o planeta (ej. Alfa Centauri)…">
   <div class="body" id="searchBody"></div></section>
@@ -525,6 +528,7 @@ function draw(){
     ctx.setLineDash([6,6]); ctx.strokeStyle = 'rgba(255,200,107,.35)'; ctx.lineWidth = 1.2;
     polyline(ECL); ctx.setLineDash([]);
   }
+  drawOrbits();
   // límites
   if (S.layers.bounds) { ctx.strokeStyle = 'rgba(160,170,210,.22)'; ctx.lineWidth = 1; ctx.setLineDash([2,4]); for (const b of BOUNDS_V) polyline(b, true); ctx.setLineDash([]); }
 
@@ -587,6 +591,7 @@ function draw(){
 
   // planetas, Sol y Luna
   if (S.layers.planets) for (const b of F.bodies) drawBody(b, zoomK);
+  drawDSO();
 
   // nombres de constelaciones
   if (S.layers.cnames && !S.quiz) {
@@ -1025,6 +1030,7 @@ document.querySelectorAll('#tools button').forEach(b => b.onclick = () => {
   if (b.dataset.p === 'learn') renderLearn();
   if (b.dataset.p === 'time') renderTime();
   if (b.dataset.p === 'settings') renderSettings();
+  if (b.dataset.p === 'deep') renderDeep();
   openSheet(id);
 });
 
@@ -1032,6 +1038,7 @@ function bodyVec(k){ return () => { const b = F.bodies && F.bodies.find(x => x.k
 function objInfo(o){
   if (o.type === 'star') { const v = [SX[o.i],SY[o.i],SZ[o.i]]; return {name: starTitle(o.i).main, vec: () => v}; }
   if (o.type === 'con') { const c = CONS.get(o.id); const v = c.labels[0].v; return {name: c.es, vec: () => v}; }
+  if (o.type === 'dso') { const d = DSO_MAP.get(o.id); return {name: d.n, vec: () => d.v}; }
   const b = F.bodies.find(x => x.k === o.k); return {name: b.n, vec: bodyVec(o.k)};
 }
 function posLine(v){ const al = altOf(v), az = azOf(v);
@@ -1054,6 +1061,7 @@ function zoomTo(o){
   frameSetup(); const inf = objInfo(o); let fov = 2.5;
   if (o.type === 'body') { const b = F.bodies.find(x => x.k === o.k), d = b.rho*2*R2D;
     fov = o.k === 'sol' || o.k === 'lun' ? d/0.45 : o.k === 'jup' ? d*24 : o.k === 'sat' ? d*2.3/0.5 : d/0.3; }
+  else if (o.type === 'dso') { const d = DSO_MAP.get(o.id); fov = d.star ? 6 : Math.max(d.size*2.5, 1.5); }
   else if (o.type === 'con') { const c = CONS.get(o.id), v0 = c.labels[0].v; let mx = 2*D2R;
     for (const seg of c.lines) for (const q of seg) mx = Math.max(mx, Math.acos(clamp(dot(q, v0), -1, 1))); fov = mx*R2D*2.6; }
   fov = clamp(fov, FOV_MIN, 120);
@@ -1087,6 +1095,8 @@ function doSearch(q){
   frameSetup(); q = norm2(q.trim());
   const item = (name, sub, al, attrs) => `<li class="${al > 5 ? 'up' : ''}" ${attrs}><div class="n"><b>${name}</b><small>${sub}</small></div><div class="alt">${al > 0 ? `↑ ${Math.round(al)}°` : 'bajo el<br>horizonte'}</div></li>`;
   let html = '';
+  const dsos = q ? DSO.filter(d => norm2(d.n + ' ' + d.t + (d.star ? ' agujero negro centro galactico galaxia sgr a' : '')).includes(q)) : [];
+  if (dsos.length) html += `<div class="sec">Cielo profundo</div><ul class="list">${dsos.map(d => item(d.n, d.t, altOf(d.v), `data-d="${d.id}"`)).join('')}</ul>`;
   const bodies = F.bodies.filter(b => !q || norm2(b.n).includes(q));
   if (bodies.length) html += `<div class="sec">Sistema solar</div><ul class="list">${bodies.map(b => item(b.n, b.k === 'sol' ? 'Estrella' : b.k === 'lun' ? 'Luna' : 'Planeta', altOf(b.v), `data-b="${b.k}"`)).join('')}</ul>`;
   let cons = [...CONS.values()].filter(c => !q || norm2(c.es).includes(q) || norm2(c.la).includes(q));
@@ -1107,7 +1117,8 @@ function doSearch(q){
   if (!html) html = '<p class="sub" style="margin-top:12px">Nada con ese nombre.</p>';
   const body = $('#searchBody'); body.innerHTML = html;
   body.querySelectorAll('li').forEach(li => li.onclick = () => {
-    const o = li.dataset.b ? {type:'body', k:li.dataset.b} : li.dataset.c ? {type:'con', id:li.dataset.c} : {type:'star', i:+li.dataset.s};
+    if (li.dataset.d && !S.layers.dso) { S.layers.dso = true; store.set('layers', S.layers); }
+    const o = li.dataset.d ? {type:'dso', id:li.dataset.d} : li.dataset.b ? {type:'body', k:li.dataset.b} : li.dataset.c ? {type:'con', id:li.dataset.c} : {type:'star', i:+li.dataset.s};
     const inf = objInfo(o); setTarget(inf.name, inf.vec); showInfo(o);
   });
 }
@@ -1621,6 +1632,8 @@ function showInfo(o){
       html += `<div class="sec">Sus estrellas — toca una para verla</div><ul class="list" id="conList">${list.slice(0, 15).map(i => conStarItem(i, c.id)).join('')}</ul>`;
       if (list.length > 15) html += `<div class="row"><button class="btn" id="conMore">Mostrar las ${list.length} estrellas</button></div>`;
     }
+  } else if (o.type === 'dso') {
+    html += dsoInfoHtml(DSO_MAP.get(o.id));
   } else {
     const b = F.bodies.find(x => x.k === o.k), v = b.v;
     html += bodyFacts(o.k);
@@ -1660,6 +1673,138 @@ function showAboveSheet(v){
 function openStarFromCon(i, from){
   pushNav(); S.backTo = {type:'con', id: from};
   showInfo({type:'star', i, from});
+}
+
+/* ================= «Más allá»: órbitas de los planetas y cielo profundo ================= */
+const DSO = [
+  {id:'sgra', n:'Sagitario A*', t:'Agujero negro supermasivo · centro de la Vía Láctea', ra:266.4168, dec:-29.0078, ly:26700, size:0, star:true,
+   txt:'El agujero negro del centro de nuestra galaxia. Tiene unos 4 millones de veces la masa del Sol concentrados en una región más pequeña que la órbita de Mercurio. No se ve a simple vista: el polvo de la Vía Láctea tapa su luz visible, y se estudia con radio, infrarrojo y rayos X. Las estrellas que giran a su alrededor (una de ellas, S2, completa su vuelta en unos 16 años) permitieron medir su masa, descubrimiento que ganó el Premio Nobel de Física 2020. En 2022 el Event Horizon Telescope publicó la primera imagen de su sombra.',
+   tip:'Mira hacia la «tetera» de Sagitario, justo encima del pico, en la parte más brillante y densa de la Vía Láctea. Desde Perú pasa muy alto en las noches de junio a septiembre.'},
+  {id:'lmc', n:'Gran Nube de Magallanes', t:'Galaxia satélite de la Vía Láctea', ra:80.894, dec:-69.756, ly:160000, size:10,
+   txt:'Una galaxia pequeña que orbita la nuestra. A simple vista, con cielo oscuro, parece un pedazo suelto de la Vía Láctea. Contiene la nebulosa de la Tarántula, la región de formación de estrellas más activa del Grupo Local.', tip:'Se ve muy al sur, entre Dorado y la Mesa. Necesita cielo sin Luna y lejos de la ciudad.'},
+  {id:'smc', n:'Pequeña Nube de Magallanes', t:'Galaxia satélite de la Vía Láctea', ra:13.187, dec:-72.829, ly:200000, size:5,
+   txt:'Otra galaxia enana compañera de la Vía Láctea, algo más lejana que la Gran Nube. A su lado se ve el cúmulo globular 47 Tucanae, que está mucho más cerca.', tip:'Muy al sur, en el Tucán. Parece una nubecita desprendida.'},
+  {id:'m31', n:'Galaxia de Andrómeda', t:'Galaxia espiral · M31', ra:10.685, dec:41.269, ly:2500000, size:3,
+   txt:'La galaxia grande más cercana: tiene cerca de un billón de estrellas. Es lo más lejano que se puede ver a simple vista: su luz salió hace unos 2,5 millones de años. Se acerca a la Vía Láctea y dentro de unos 4 500 millones de años ambas chocarán.', tip:'Desde Perú se ve baja hacia el norte en las noches de octubre a diciembre. Busca una mancha alargada y tenue cerca de la constelación de Andrómeda.'},
+  {id:'m42', n:'Nebulosa de Orión', t:'Nebulosa · cuna de estrellas · M42', ra:83.822, dec:-5.391, ly:1344, size:1,
+   txt:'Una enorme nube de gas y polvo donde están naciendo estrellas ahora mismo. Es la región de formación estelar grande más cercana a nosotros. En su centro, cuatro estrellas jóvenes muy calientes (el Trapecio) iluminan el gas.', tip:'Es la «espada» que cuelga de las Tres Marías. A simple vista se ve como una estrella borrosa; con binoculares, como una nube.'},
+  {id:'m45', n:'Las Pléyades', t:'Cúmulo abierto · M45', ra:56.75, dec:24.117, ly:444, size:1.8,
+   txt:'Un grupo de estrellas jóvenes que nacieron juntas hace unos 100 millones de años. A simple vista se ven 6 o 7; con binoculares, decenas. En los Andes se observan desde hace siglos para pronosticar el clima y las cosechas.', tip:'Un grupito compacto de estrellas azuladas en Tauro, a la derecha de Aldebarán.'},
+  {id:'oce', n:'Omega Centauri', t:'Cúmulo globular · NGC 5139', ra:201.697, dec:-47.479, ly:17000, size:0.6,
+   txt:'El cúmulo globular más grande de la Vía Láctea: unos 10 millones de estrellas muy viejas apretadas en una esfera. Algunos astrónomos creen que es el núcleo de una galaxia pequeña que la nuestra se tragó.', tip:'En Centauro. A simple vista parece una estrella difusa; con binoculares, una bola de luz.'},
+  {id:'47t', n:'47 Tucanae', t:'Cúmulo globular · NGC 104', ra:6.024, dec:-72.081, ly:15000, size:0.5,
+   txt:'El segundo cúmulo globular más brillante del cielo, con cientos de miles de estrellas antiguas. Se ve junto a la Pequeña Nube de Magallanes, pero está mucho más cerca.', tip:'Muy al sur, al lado de la Pequeña Nube de Magallanes.'},
+  {id:'eta', n:'Nebulosa de Carina', t:'Nebulosa · NGC 3372', ra:161.265, dec:-59.867, ly:7500, size:2,
+   txt:'Una gran nube de gas brillante, más grande y luminosa que la de Orión. Dentro está Eta Carinae, una estrella gigantesca e inestable que en el siglo XIX tuvo una gran erupción y algún día explotará.', tip:'En la Quilla, cerca de la Cruz del Sur. Con cielo oscuro se ve a simple vista como una mancha luminosa.'},
+  {id:'joy', n:'El Joyero', t:'Cúmulo abierto · NGC 4755', ra:193.4, dec:-60.33, ly:6400, size:0.2,
+   txt:'Un cúmulo de estrellas jóvenes de colores contrastantes, como piedras preciosas: blancas, azules y una roja en el centro.', tip:'Pegado a Mimosa, en la Cruz del Sur. Con binoculares se ve muy bien.'},
+  {id:'coal', n:'Saco de Carbón', t:'Nebulosa oscura', ra:191.25, dec:-62.5, ly:600, size:6,
+   txt:'Una nube de polvo frío que tapa la luz de las estrellas de la Vía Láctea que hay detrás. Para los incas formaba parte de las «constelaciones oscuras», figuras hechas con las manchas negras de la Vía Láctea.', tip:'Una mancha negra junto a la Cruz del Sur, visible con cielo oscuro.'},
+  {id:'m8', n:'Nebulosa de la Laguna', t:'Nebulosa · M8', ra:270.904, dec:-24.38, ly:4100, size:1,
+   txt:'Una nube de gas brillante con una franja oscura que parece una laguna. Contiene estrellas muy jóvenes y es visible a simple vista con cielo oscuro.', tip:'En Sagitario, sobre el pico de la «tetera», cerca del centro galáctico.'}
+];
+DSO.forEach(d => d.v = pv(d.ra, d.dec));
+const DSO_MAP = new Map(DSO.map(d => [d.id, d]));
+S.orbitSel = store.get('orbitSel', ['lun','mer','ven','mar','jup','sat','ura','nep']);
+if (S.layers.orbits === undefined) S.layers.orbits = false;
+if (S.layers.dso === undefined) S.layers.dso = false;
+
+let ORB = {jd: -1, list: []};
+function orbitCurves(){
+  if (Math.abs(F.jd - ORB.jd) < 0.25) return ORB.list;
+  const T = F.T, earth = helio('ter', T), list = [];
+  for (const p of PLANETS) {
+    const e0 = PL_EL[p.k];
+    const a = e0[0]+e0[6]*T, e = e0[1]+e0[7]*T, I = (e0[2]+e0[8]*T)*D2R, W = e0[4]+e0[10]*T, N = e0[5]+e0[11]*T;
+    const w = (W - N)*D2R, O = N*D2R, cw=Math.cos(w), sw=Math.sin(w), cO=Math.cos(O), sO=Math.sin(O), cI=Math.cos(I), sI=Math.sin(I);
+    const pts = [];
+    for (let j = 0; j <= 180; j++) {
+      const E = j/180*2*Math.PI, xp = a*(Math.cos(E)-e), yp = a*Math.sqrt(1-e*e)*Math.sin(E);
+      const h = [(cw*cO - sw*sO*cI)*xp + (-sw*cO - cw*sO*cI)*yp, (cw*sO + sw*cO*cI)*xp + (-sw*sO + cw*cO*cI)*yp, (sw*sI)*xp + (cw*sI)*yp];
+      pts.push(mulMV(PREC, eclToEq(norm([h[0]-earth[0], h[1]-earth[1], h[2]-earth[2]]))));
+    }
+    list.push({k: p.k, n: p.n, col: p.col, pts});
+  }
+  // órbita de la Luna: inclinada 5,1° respecto a la eclíptica, con su nodo que retrocede
+  const inc = 5.145*D2R, node = (125.04 - 1934.136*T)*D2R, eps = (23.439291 - 0.0130042*T)*D2R, mp = [];
+  for (let j = 0; j <= 120; j++) { const u = j/120*2*Math.PI;
+    const x = Math.cos(u), y = Math.sin(u)*Math.cos(inc), z = Math.sin(u)*Math.sin(inc);
+    mp.push(eclToEq([x*Math.cos(node) - y*Math.sin(node), x*Math.sin(node) + y*Math.cos(node), z], eps)); }
+  list.unshift({k: 'lun', n: 'la Luna', col: '#efece0', pts: mp});
+  ORB = {jd: F.jd, list};
+  return list;
+}
+function drawOrbits(){
+  if (!S.layers.orbits) return;
+  ctx.save(); ctx.lineWidth = 1.3; ctx.font = '11px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const placed = [], curves = orbitCurves().filter(o => S.orbitSel.includes(o.k));
+  for (const o of curves) { ctx.strokeStyle = o.col; ctx.globalAlpha = 0.5; polyline(o.pts); }
+  for (const o of curves) { // etiquetas sin encimarse: prueba puntos de la curva, de más a menos centrales
+    const txt = `órbita de ${o.n}`, w = ctx.measureText(txt).width + 6, cand = [];
+    for (let j = 0; j < o.pts.length; j += 2) { const p = proj(o.pts[j]); if (onScreen(p, -50) && p[1] > 70 && p[1] < H - 190 && p[0] < W - w - 60) cand.push([Math.hypot(p[0]-F.cx, p[1]-F.cy*0.8), p]); }
+    cand.sort((a, b) => a[0] - b[0]);
+    for (const [, p] of cand) {
+      const r = [p[0] + 5, p[1] - 15, w, 14];
+      if (placed.some(q => r[0] < q[0]+q[2] && q[0] < r[0]+r[2] && r[1] < q[1]+q[3] && q[1] < r[1]+r[3])) continue;
+      placed.push(r); ctx.globalAlpha = 0.95; ctx.fillStyle = 'rgba(5,7,15,.55)'; ctx.fillRect(r[0]-2, r[1], r[2], r[3]);
+      ctx.fillStyle = o.col; ctx.fillText(txt, r[0] + 1, r[1] + 7); break;
+    }
+  }
+  ctx.restore();
+}
+function drawDSO(){
+  if (!S.layers.dso) return;
+  ctx.save(); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  for (const d of DSO) {
+    const p = proj(d.v); if (!onScreen(p, 40)) continue;
+    if (d.star) { // Sagitario A*: disco negro con disco de acreción
+      const r = 6, t = performance.now()/1000;
+      const g = ctx.createRadialGradient(p[0],p[1],r*0.8,p[0],p[1],r*3.2); g.addColorStop(0,'rgba(255,150,60,.85)'); g.addColorStop(0.45,'rgba(255,110,40,.35)'); g.addColorStop(1,'rgba(255,110,40,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p[0],p[1],r*3.2,0,6.283); ctx.fill();
+      ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(p[0],p[1],r,0,6.283); ctx.fill();
+      ctx.strokeStyle = `rgba(255,200,120,${0.6 + 0.3*Math.sin(t*2)})`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(p[0],p[1],r*2.1,r*0.8,-0.5,0,6.283); ctx.stroke();
+      ctx.font = '600 12px system-ui'; ctx.fillStyle = '#ffc48a'; ctx.fillText('Sagitario A*', p[0] + 20, p[1] - 5);
+      ctx.font = '11px system-ui'; ctx.fillStyle = 'rgba(255,210,170,.8)'; ctx.fillText('agujero negro · centro de la galaxia', p[0] + 20, p[1] + 10);
+      hits.push({x:p[0], y:p[1], w:-8, o:{type:'dso', id:d.id}}); continue;
+    }
+    const r = Math.max(7, d.size/2*D2R*F.s);
+    ctx.strokeStyle = 'rgba(190,160,255,.75)'; ctx.lineWidth = 1.2; ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.arc(p[0],p[1],r,0,6.283); ctx.stroke(); ctx.setLineDash([]);
+    ctx.font = '11px system-ui'; ctx.fillStyle = 'rgba(210,190,255,.9)'; ctx.fillText(d.n, p[0] + Math.min(r, 60) + 5, p[1]);
+    hits.push({x:p[0], y:p[1], w:-2, r: Math.min(r, 60), o:{type:'dso', id:d.id}});
+  }
+  ctx.restore();
+}
+function renderDeep(){
+  frameSetup();
+  const orbChips = [['lun','Luna'], ...PLANETS.map(p => [p.k, p.n])].map(([k, n]) =>
+    `<button class="chip${S.orbitSel.includes(k) ? ' on' : ''}" data-orb="${k}">${n}</button>`).join('');
+  const item = d => { const al = altOf(d.v); return `<li class="${al > 5 ? 'up' : ''}" data-dso="${d.id}"><span class="dot" style="background:${d.star ? '#ff8a3c' : '#b9a3ff'}"></span><div class="n"><b>${d.n}</b><small>${d.t} · ${fmtLy(d.ly)} años luz</small></div><div class="alt">${al > 0 ? `↑ ${Math.round(al)}°` : 'bajo el<br>horizonte'}</div></li>`; };
+  $('#deepBody').innerHTML = `
+    <div class="sec">Órbitas de los planetas</div>
+    <label class="tog">Mostrar las órbitas en el cielo<input type="checkbox" id="orbTog" ${S.layers.orbits ? 'checked' : ''}></label>
+    <p class="sub" style="margin-top:8px">Cada línea es la órbita completa de un planeta tal como se ve <b>desde la Tierra en este momento</b>. Las de Marte a Neptuno dan la vuelta a todo el cielo, pegadas a la eclíptica (la línea punteada dorada, que es el plano de la órbita de la Tierra). Las de Mercurio y Venus son óvalos alrededor del Sol: por eso esos dos planetas nunca se alejan de él.</p>
+    <div class="chips">${orbChips}</div>
+    <div class="sec">Cielo profundo</div>
+    <label class="tog">Mostrar estos objetos en el cielo<input type="checkbox" id="dsoTog" ${S.layers.dso ? 'checked' : ''}></label>
+    <p class="sub" style="margin-top:8px">Objetos que están mucho más allá de las estrellas que forman las constelaciones. Toca uno para ver qué es y cómo encontrarlo.</p>
+    <ul class="list">${DSO.map(item).join('')}</ul>`;
+  $('#orbTog').onchange = e => { S.layers.orbits = e.target.checked; store.set('layers', S.layers); };
+  $('#dsoTog').onchange = e => { S.layers.dso = e.target.checked; store.set('layers', S.layers); };
+  $('#deepBody').querySelectorAll('[data-orb]').forEach(b => b.onclick = () => {
+    const k = b.dataset.orb; S.orbitSel = S.orbitSel.includes(k) ? S.orbitSel.filter(x => x !== k) : [...S.orbitSel, k];
+    store.set('orbitSel', S.orbitSel); b.classList.toggle('on'); if (!S.layers.orbits) { S.layers.orbits = true; $('#orbTog').checked = true; store.set('layers', S.layers); } });
+  $('#deepBody').querySelectorAll('[data-dso]').forEach(li => li.onclick = () => {
+    if (!S.layers.dso) { S.layers.dso = true; store.set('layers', S.layers); }
+    const o = {type:'dso', id: li.dataset.dso}, inf = objInfo(o); setTarget(inf.name, inf.vec); showInfo(o); });
+}
+function dsoInfoHtml(d){
+  const v = d.v;
+  return `<p class="sub">${d.t} · en <b>${CONS.get(constellationAt(v))?.es || ''}</b></p>
+    <div class="tip">${d.txt}</div>${d.tip ? `<div class="tip">💡 ${d.tip}</div>` : ''}
+    <dl class="kv"><dt>Distancia</dt><dd>${lightDist(d.ly*LY_KM)}</dd>${d.size ? `<dt>Tamaño en el cielo</dt><dd>${d.size >= 1 ? `unos ${fmt(d.size, 0)}°` : `unos ${fmt(d.size*60, 0)}′`}${d.size >= 1 ? ` (la Luna llena mide medio grado)` : ''}</dd>` : ''}
+    ${posLine(v)}<dt>Hoy</dt><dd>${riseSet(() => v)}</dd></dl>
+    <div class="row"><button class="btn pri" data-guide>🎯 Guíame</button><button class="btn" data-zoom>🔍 Ver de cerca</button></div>`;
 }
 
 /* instalar como app (PWA) */
